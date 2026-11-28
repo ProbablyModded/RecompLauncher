@@ -6984,7 +6984,7 @@ async function checkUpdates(loud, byButton) {
     holdUpdates();
     S.updInfo = {};
     S.updLookedAt = Date.now();
-    hoardNow();
+    if (typeof hoardNow === 'function') hoardNow();
   } catch (e) { if (loud && !byButton) fail(e); return false; }
   renderSide();
   if (window.tvRefresh && document.body.classList.contains('tv-on')) window.tvRefresh();
