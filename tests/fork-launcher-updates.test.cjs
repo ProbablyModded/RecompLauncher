@@ -80,7 +80,9 @@ test('turning it off saves it and drops the update banner; on again looks straig
 
 test('Check for Updates in the side menu still looks with the switch off', () => {
   assert.match(fn(app, 'checkLauncher'), /invoke\('launcher_update', \{ force: ask, manual: true \}\)/);
-  assert.match(fn(app, 'lookForLauncher'), /invoke\('launcher_update', \{ force: false \}\)/);
+  // Upstream's background looks pass force: false (the Check All button passes true, a press).
+  assert.match(fn(app, 'lookForLauncher'), /invoke\('launcher_update', \{ force \}\)/);
+  assert.match(fn(app, 'lookForLauncher'), /async function lookForLauncher\(atStart, force = false\)/);
   assert.match(lib, /if !launcher_looks\(&st\.lib\.lock\(\)\.unwrap\(\)\.settings, force \|\| manual\.unwrap_or\(false\)\)/);
 });
 

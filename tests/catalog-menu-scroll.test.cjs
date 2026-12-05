@@ -28,7 +28,7 @@ function page() {
   return { log, main, doc, menu, opener };
 }
 function closeMenuWith(p, back) {
-  const src = `let MENU_BACK = back; ${fn(app, 'closeMenu')}; closeMenu();`;
+  const src = `let MENU_BACK = back; ${fn(app, 'closeMenuKeepPlace')}; closeMenuKeepPlace();`;
   const $ = (sel) => (sel === '#main' ? p.main : null);
   const $$ = (sel) => (sel === '.menu' ? [p.menu] : []);
   new Function('$', '$$', 'document', 'back', src)($, $$, p.doc, back);
