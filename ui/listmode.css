@@ -1,0 +1,39 @@
+/* Fork: the Library and Catalog as a list with ticks and actions for many (listmode.js). Built from
+   the app's own tokens (--card, --line2, --cyan…), so light, OLED and accent themes follow. */
+.lv-toggle.on{border-color:var(--cyan);color:var(--cyan)}
+.lv-toggle span{font-weight:700}
+.lv{margin-top:18px}
+/* The bar stays in view while the list scrolls; on the Catalog it sits under the pinned search bar
+   once that's showing (66px, .dstick). Always there and the same height, so ticking a row never
+   moves the page. */
+.lv-bar{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:54px;padding:10px 14px;margin-bottom:10px;background:var(--card);border:1px solid var(--line2);border-radius:var(--r-l);box-shadow:0 10px 24px -18px rgba(0,0,0,.7)}
+.mainwrap.stick-on .lv-bar{top:66px;border-top-left-radius:0;border-top-right-radius:0}
+.lv-n{font-weight:700;font-size:13.5px;margin-right:6px;color:var(--muted);min-width:9em}
+.lv-acts{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+.lv-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r-l);background:var(--fill)}
+.lv-t{width:100%;border-collapse:collapse;font-size:13.5px}
+.lv-t th{text-align:left;font-weight:700;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--line2);white-space:nowrap;padding:0}
+.lv-t th button{all:unset;cursor:pointer;display:flex;align-items:center;gap:6px;padding:10px 10px;width:100%;box-sizing:border-box}
+.lv-t th button:hover,.lv-t th button:focus-visible{color:var(--ink)}
+.lv-t th[aria-sort]{color:var(--cyan)}
+.lv-arrow{font-style:normal;font-size:9px}
+.lv-t td{padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap;color:var(--muted)}
+.lv-t tbody tr:last-child td{border-bottom:0}
+.lv-r{cursor:pointer;transition:background .12s}
+.lv-r:hover{background:var(--fill2)}
+.lv-r.on{background:color-mix(in srgb,var(--cyan) 10%,transparent)}
+.lv-t .lv-c{width:34px;padding:0 4px 0 14px;text-align:center}
+.lv-t .lv-c input{width:16px;height:16px;accent-color:var(--cyan);cursor:pointer;vertical-align:middle}
+.lv-t .lv-art{width:34px;padding:4px 6px}
+.lv-art img{display:block;width:30px;height:40px;object-fit:cover;border-radius:4px;opacity:0;transition:opacity .2s}
+.lv-art img.ld{opacity:1}
+.lv-t td.lv-name{color:var(--ink);font-weight:700;max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.lv-open{all:unset;cursor:pointer;display:block;overflow:hidden;text-overflow:ellipsis}
+.lv-open:hover,.lv-open:focus-visible{color:var(--cyan);text-decoration:underline}
+.lv-t td.lv-game{max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.lv-t td.lv-size,.lv-t td.lv-ver{font-variant-numeric:tabular-nums}
+.lv-st.st-installed,.lv-st.st-running{color:var(--ink)}
+.lv-st.st-update{color:var(--cyan);font-weight:700}
+.lv-st.st-busy,.lv-st.st-paused,.lv-st.st-uninstalling,.lv-st.st-settingup{color:var(--warn)}
+.lv-st.st-get,.lv-st.st-nobuild{color:var(--dim)}
+.lv-names{max-height:220px;overflow:auto;margin:0 0 12px;padding-left:20px;color:var(--muted)}
