@@ -76,7 +76,7 @@ fn rebase_paths(g: &mut Installed, from: &Path, to: &Path) {
         }
     };
     g.path = to.to_path_buf();
-    for p in [g.exe.as_mut(), g.setup.as_mut()].into_iter().flatten() {
+    if let Some(p) = g.exe.as_mut() {
         fix(p);
     }
     // The game's copy and update are inputs too (`game`, `update`), with what they were unpacked
@@ -444,11 +444,11 @@ async fn move_one(app: &AppHandle, st: &App, row: &PlanRow, journal: &mut Journa
         return out(false, &g.path, note);
     }
     // Its backups go with it (they sit beside the game's folder).
-    let old_b = crate::backups_dir(&g);
+    let old_b = crate::backups_dir(&st.dir, &g);
     let mut next = g.clone();
     rebase_paths(&mut next, &g.path, &row.to);
     if old_b.is_dir() {
-        let _ = manage::move_dir(&old_b, &crate::backups_dir(&next), &|_, _| {});
+        let _ = manage::move_dir(&old_b, &crate::backups_dir(&st.dir, &next), &|_, _| {});
     }
     st.lib.lock().unwrap().installed.insert(row.id.clone(), next);
     st.save();

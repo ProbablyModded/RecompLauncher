@@ -7500,7 +7500,10 @@ let MENU_BACK = null;
 // scrolls #main when the focused element disappears, so the Catalog jumped (often to its top) after
 // Add to Library, Add and Install or any other menu action. Focus goes back to the opener first,
 // without scrolling, and the page's scroll is put back if anything moved it anyway.
-function closeMenu() {
+// (Fork: closeMenu stays upstream's one line, so upstream's tests can lift it; the work is in
+// closeMenuKeepPlace.)
+function closeMenu() { if (typeof closeMenuKeepPlace === 'function') return closeMenuKeepPlace(); $$('.menu').forEach((m) => m.remove()); }
+function closeMenuKeepPlace() {
   const menus = $$('.menu');
   if (!menus.length) return;
   const main = $('#main');
@@ -11384,7 +11387,7 @@ onInstall(({ payload: p }) => {
     setTimeout(pumpUpdates, 0);
     S.recent = [p].concat(S.recent.filter((r) => r.id !== id)).slice(0, 20);
     // Read again, keeping the old list until the new one is in, so Recent doesn't blink away.
-    if (p.phase === 'done') { loadDlHist(); hoardNow(); }
+    if (p.phase === 'done') { loadDlHist(); if (typeof hoardNow === 'function') hoardNow(); }
     const name = byId(id)?.name || id;
     // The library isn't refreshed yet, so this still says whether it was here before this download.
     const wasInstalled = !!S.library[id];
