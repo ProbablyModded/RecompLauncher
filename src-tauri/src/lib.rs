@@ -76,6 +76,7 @@ pub mod plugins;
 pub mod push;
 pub mod prof;
 pub mod quiver;
+pub mod imgfast;
 pub mod profile;
 pub mod proton;
 pub mod secret;
@@ -12036,12 +12037,13 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let st = app.state::<App>();
                 let url = media::decode(&raw);
-                let resp = match media::get(&st.http, &st.dir.join("cache/img"), &url).await {
+                // Fork: from memory when just shown, and at the width the window shows it (imgfast.rs).
+                let resp = match imgfast::serve(&st.http, &st.dir.join("cache/img"), &url).await {
                     Some(b) => tauri::http::Response::builder()
                         .header("Content-Type", media::mime(&b))
                         .header("Cache-Control", "max-age=31536000")
                         .header("Access-Control-Allow-Origin", "*")
-                        .body(b),
+                        .body(b.to_vec()),
                     None => tauri::http::Response::builder().status(404).body(Vec::new()),
                 };
                 responder.respond(resp.unwrap_or_else(|_| tauri::http::Response::new(Vec::new())));
