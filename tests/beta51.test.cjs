@@ -68,7 +68,8 @@ test('files from before get no Use Them Again line', () => {
 });
 
 test('players can be asked where each game goes, Easy Setup games too', () => {
-  assert.match(fn(app, 'startInstall'), /\|\| \(S\.settings\.ui \|\| \{\}\)\.ask_where\)\) \{/);
+  assert.match(fn(app, 'startInstall'), /if \(dir === undefined && !S\.library\[id\] && asksWhere\(\)\) \{/);
+  assert.match(app, /const asksWhere = \(\) => [^\n]*\|\| !!\(S\.settings\.ui \|\| \{\}\)\.ask_where;/);
   assert.match(app, /sw\('ask_where', ui\.ask_where, t\('Ask Where to Install'\), 'ui-toggle'\)/);
   assert.match(fn(app, 'locationModal'), /data-ask-where/);
 });
