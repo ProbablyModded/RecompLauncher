@@ -56,9 +56,9 @@ pub async fn get(http: &reqwest::Client, dir: &Path, url: &str) -> Option<Vec<u8
     if let Ok(b) = tokio::fs::read(&file).await {
         return Some(b);
     }
-    // A few at a time: a page of covers asked for all at once can meet the site's limit.
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
-    let _slot = SLOTS.acquire().await.ok()?;
+    // A few at a time: a page of covers asked for all at once can meet the site's limit. Fork:
+    // six per site, pictures on screen ahead of prefetched ones, one download per picture (imgfast.rs).
+    let _slot = crate::imgfast::turn(url).await?;
     // Fetched by another request while this one waited.
     if let Ok(b) = tokio::fs::read(&file).await {
         return Some(b);
@@ -90,12 +90,13 @@ pub async fn get(http: &reqwest::Client, dir: &Path, url: &str) -> Option<Vec<u8
 
 /// Fetch any of these not cached yet, six at a time, in the background.
 pub async fn prefetch(http: reqwest::Client, dir: PathBuf, urls: Vec<String>) {
-    let todo: Vec<String> = urls.into_iter().filter(|u| !cache_file(&dir, u).exists()).collect();
+    let todo: Vec<String> = urls.into_iter().map(|u| crate::imgfast::split(&u).0).filter(|u| !cache_file(&dir, u).exists()).collect();
     futures_util::stream::iter(todo)
         .map(|u| {
             let (h, d) = (http.clone(), dir.clone());
             async move {
-                let _ = get(&h, &d, &u).await;
+                // Fork: marked as fetched ahead, so it never holds up pictures on screen.
+                let _ = crate::imgfast::AHEAD.scope(true, get(&h, &d, &u)).await;
             }
         })
         .buffer_unordered(6)
