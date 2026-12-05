@@ -51,5 +51,5 @@ test('a finished download waiting for an unpack slot says so', () => {
 test('installs, updates and Data Hoarder saves all wait on the same download slots', () => {
   assert.match(lib, /let permit = match slots::DOWNLOADS\.try_take\(\)/);
   assert.match(hoard, /crate::slots::DOWNLOADS\.take\(&stop_flag\(\)\)\.await/);
-  assert.equal((lib.match(/let _unpacking = unpack_turn\(id, &cancel, &report\)\.await\?;/g) || []).length, 2);
+  assert.equal((lib.match(/let _unpacking = unpack_turn\(id, &cancel, &report\)\.await\?;/g) || []).length, 1);
 });

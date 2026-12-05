@@ -163,9 +163,11 @@ test('a Catalog refresh syncs Quiver too when the sync is on', () => {
   const get = rust.match(/async fn get_catalog[^]*?\n}\n/)[0];
   // Refresh pressed: synced before the list is sent back, so it has Quiver's games.
   assert.match(get, /if force && !f\.offline && quiver_enabled\(&st\) \{\s*quiver_with_refresh\(&app, true\)\.await;/);
-  // A list that was old, refreshed in the background.
-  assert.match(get, /"catalog-fresh"[^]*?quiver_with_refresh\(&app, false\)\.await/);
-  // Back online, and the site's push.
-  assert.match(rust.match(/fn back_online[^]*?\n}\n/)[0], /quiver_with_refresh\(&app, false\)\.await/);
-  assert.match(push, /quiver_with_refresh\(&app, false\)\.await/);
+  // Upstream refreshes in the background in one place (catalog_in_background): a list that was
+  // old, back online, and the site's push all go through it, and it syncs Quiver after the list.
+  const bg = rust.match(/async fn catalog_in_background[^]*?\n}\n/)[0];
+  assert.match(bg, /"catalog-fresh"[^]*?quiver_with_refresh\(app, false\)\.await/);
+  assert.match(get, /catalog_in_background\(&app\)\.await/);
+  assert.match(rust.match(/fn back_online[^]*?\n}\n/)[0], /catalog_in_background\(&app\)\.await/);
+  assert.match(push, /catalog_in_background\(&app\)\.await/);
 });

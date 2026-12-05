@@ -32,7 +32,9 @@ test('signed out, the account\'s last answer no longer counts', () => {
   assert.deepEqual(checks({ settings: {}, account: null }), { local: false, account: false, off: false });
 });
 
-test('the switch is hidden in Settings and Big Picture while the account has it off', () => {
+test('the switch is hidden in Settings and Big Picture while the account has it off', (t) => {
+  // Fork: no ads, so there's no switch at all (tests/fork-no-ads.test.cjs).
+  if (/pub const NO_ADS: bool = true;/.test(fs.readFileSync(path.join(__dirname, '../src-tauri/src/cloud.rs'), 'utf8'))) return t.skip('the fork has no sponsored content');
   assert.match(app, /\+ \(sponsAccountOff\(\) \? '' : group\(t\('Sponsored'\), row\(t\('Show sponsored content'\)/);
   assert.match(tv, /\$\{sponsAccountOff\(\) \? '' : `\$\{head\(t\('Sponsored'\)\)\}\s*<button type="button" class="tv-item" data-f data-key="s:sponsored"/);
   // Big Picture's switch flips the PC's own setting, not what the account says.
