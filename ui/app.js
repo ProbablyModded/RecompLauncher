@@ -341,12 +341,21 @@ const foundOnly = (id) => (((S.settings && S.settings.ui) || {}).found_saved || 
 // with its files (keepOut). What Uninstall says it does comes from here, so it can't drift.
 const staysInLibrary = (id) => isSaved(id) && !!byId(id) && !foundOnly(id);
 const PLUS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-async function addToLibrary(id) {
+// Puts games in the Library in one save: Add to Library, and the list view's Add to Library for many
+// (fork, listmode.js). Saving the list is what wakes Data Hoarder Mode (saveUi), so both download.
+async function saveToLibrary(ids) {
+  const ui = S.settings.ui || {}, now = Math.floor(Date.now() / 1000);
   // Added by the player: it stays, whatever a scan finds later.
-  const mine = (((S.settings.ui || {}).found_saved) || []).filter((x) => x !== id);
-  const skip = (((S.settings.ui || {}).found_skip) || []).filter((x) => x !== id);
-  await saveUi({ saved: Object.assign({}, saved(), { [id]: Math.floor(Date.now() / 1000) }), found_saved: mine, found_skip: skip }, true);
-  libSend(id, true);
+  const mine = (ui.found_saved || []).filter((x) => !ids.includes(x));
+  const skip = (ui.found_skip || []).filter((x) => !ids.includes(x));
+  const added = Object.fromEntries(ids.map((id) => [id, now]));
+  await saveUi({ saved: Object.assign({}, saved(), added), found_saved: mine, found_skip: skip }, true);
+  if (!accountId()) return;
+  await libQueue(ids.map((id) => ({ id, on: true })));
+  libPushAll(ids, true).catch(() => {});
+}
+async function addToLibrary(id) {
+  await saveToLibrary([id]);
   const a = byId(id);
   render(true);
   if (a && a.soon) return toast(tf('{name} is saved. We\'ll let you know when it comes out.', { name: a.name }));
@@ -2522,6 +2531,7 @@ function pageDiscover() {
     <div class="dctl rows"><div class="grp">
       <span class="dc-lab" aria-hidden="true">${esc(t('Show'))}</span><div class="seg big by-seg" role="radiogroup" aria-label="${esc(t('Show'))}">${[['', t('Recomps')], ['games', t('Games')]].map(([k, n]) => `<button type="button" role="radio" aria-checked="${(byGame() ? 'games' : '') === k}" data-act="disc-by" data-k="${k}">${esc(n)}</button>`).join('')}</div>
       <span class="dc-lab dc-sort" aria-hidden="true">${esc(t('Sort'))}</span><div class="seg big" role="radiogroup" aria-label="${esc(t('Sort'))}">${sortOpts().map(([k, n]) => `<button type="button" role="radio" aria-checked="${f.sort === k}" data-act="sort" data-k="${k}">${esc(n)}</button>`).join('')}</div>
+      ${typeof lvToggle === 'function' ? lvToggle('discover') : ''}
     </div><div class="grp">
       <span class="dc-lab" aria-hidden="true">${esc(t('Filter'))}</span>${S.os === 'linux' ? runsSel() : ''}${originSel(f)}
       ${genreSel(f, genres)}
@@ -2621,6 +2631,8 @@ function watchMore() {
   if (MORE_AT) MORE_IO.observe(MORE_AT);
 }
 function moreDiscover() {
+  // Fork: the list view pages its rows the same way (listmode.js).
+  if ((typeof lvOn === 'function' && lvOn('discover'))) return lvMore();
   const box = $('#dlist'), grid = box && $('.grid', box);
   if (!grid) return;
   const list = discoverList();
@@ -2649,7 +2661,7 @@ function discoverGrid() {
   if (S.dkey !== key) { S.dkey = key; S.dshow = DISCOVER_PAGE; }
   const shown = Math.min(S.dshow || DISCOVER_PAGE, list.length);
   const endedBox = f.hideEnded ? endedBoxHtml(discoverList(true)) : '';
-  return list.length ? `<div class="count-line">${esc(byGame() ? tn(S.findCount || list.length, '1 game', '{n} games') : tn(S.findCount || list.length, '1 recomp', '{n} recomps'))}</div>${protonNote}<div class="grid${byGame() ? ' by-game' : ''}" data-n="${list.length}" style="margin-top:20px">${list.slice(0, shown).map(discTile).join('')}</div>${shown < list.length ? '<div class="more" aria-hidden="true"></div>' : ''}${endedBox}`
+  return list.length ? `<div class="count-line">${esc(byGame() ? tn(S.findCount || list.length, '1 game', '{n} games') : tn(S.findCount || list.length, '1 recomp', '{n} recomps'))}</div>${protonNote}${(typeof lvOn === 'function' && lvOn('discover')) ? lvView('discover', list) : `<div class="grid${byGame() ? ' by-game' : ''}" data-n="${list.length}" style="margin-top:20px">${list.slice(0, shown).map(discTile).join('')}</div>${shown < list.length ? '<div class="more" aria-hidden="true"></div>' : ''}`}${endedBox}`
     : `<div class="empty"><h2>${esc(t('Nothing here'))}</h2><p>${esc(f.great ? t('Nothing here has enough player reviews yet. Turn off “Plays great” to see the rest.') : f.deckgreat && onHandheld() ? t('No recomps match. Turn off “Great on Deck” to see the rest.') : f.easy ? t('No Easy Setup recomps match. Turn off “Easy Setup” to see the rest.') : f.mp ? t('No multiplayer recomps match. Turn off “Multiplayer” to see the rest.') : t('Try another search, console or genre.'))}</p>${protonNote}<p class="muted">${esc(t('Not in the Catalog? Add it to your Library by its project\'s link.'))}</p><div class="acts"><button type="button" class="btn" data-act="gh-add">${BRANCH_S}${esc(t('Add a Recomp'))}</button></div></div>${endedBox}`;
 }
 // The optional line under a tile's name: the latest release in Discover, the installed one in the Library.
@@ -2755,7 +2767,7 @@ function pageLibrary() {
       <div class="dctl"><label class="smallsearch"><span class="sr">${esc(t('Search your games'))}</span>${SEARCH.replace('width="20" height="20"', 'width="16" height="16"')}<input id="lq" type="search" placeholder="${esc(t('Search your games'))}" value="${esc(S.lq)}" autocomplete="off" spellcheck="false"></label>
       <button type="button" class="btn" data-act="gh-add">${BRANCH_S}${esc(t('Add a Recomp'))}</button>
       ${devOn() ? `<button type="button" class="btn" data-act="dev-add">${esc(t('Add a local build'))}</button>` : ''}
-      ${consoleSel}<label class="pill-sel">${esc(t('Sort'))}<select class="sel" data-act="libsort"><option value="played"${S.lib.sort === 'played' ? ' selected' : ''}>${esc(t('Recently played'))}</option><option value="time"${S.lib.sort === 'time' ? ' selected' : ''}>${esc(t('Most played'))}</option><option value="az"${S.lib.sort === 'az' ? ' selected' : ''}>${esc(t('A to Z'))}</option><option value="game"${S.lib.sort === 'game' ? ' selected' : ''}>${esc(t('Game A to Z'))}</option></select></label></div></div>
+      ${typeof lvToggle === 'function' ? lvToggle('library') : ''}${consoleSel}<label class="pill-sel">${esc(t('Sort'))}<select class="sel" data-act="libsort"><option value="played"${S.lib.sort === 'played' ? ' selected' : ''}>${esc(t('Recently played'))}</option><option value="time"${S.lib.sort === 'time' ? ' selected' : ''}>${esc(t('Most played'))}</option><option value="az"${S.lib.sort === 'az' ? ' selected' : ''}>${esc(t('A to Z'))}</option><option value="game"${S.lib.sort === 'game' ? ' selected' : ''}>${esc(t('Game A to Z'))}</option></select></label></div></div>
     ${n || setup || nf || nsaved ? `<div class="chips"><button type="button" class="chip${S.lib.filter === 'all' ? ' on' : ''}" data-act="libf" data-f="all">${esc(t('All'))} <b>${fmtNum(total)}</b></button>${nsaved ? `<button type="button" class="chip${S.lib.filter === 'inst' ? ' on' : ''}" data-act="libf" data-f="inst">${esc(t('Installed'))} <b>${fmtNum(libRecs().length)}</b></button>` : ''}${n ? `<button type="button" class="chip${S.lib.filter === 'update' ? ' on' : ''}" data-act="libf" data-f="update">${esc(t('Update ready'))} <b>${fmtNum(n)}</b></button>` : ''}${setup ? `<button type="button" class="chip${S.lib.filter === 'setup' ? ' on' : ''}" data-act="libf" data-f="setup">${esc(t('Needs your copy'))} <b>${fmtNum(setup)}</b></button>` : ''}${nf ? `<button type="button" class="chip${S.lib.filter === 'fav' ? ' on' : ''}" data-act="libf" data-f="fav">${STAR}${esc(t('Favorites'))} <b>${fmtNum(nf)}</b></button>` : ''}${nsaved ? `<button type="button" class="chip${S.lib.filter === 'saved' ? ' on' : ''}" data-act="libf" data-f="saved">${esc(t('Not Installed'))} <b>${fmtNum(nsaved)}</b></button>` : ''}${n > 1 ? `<button type="button" class="chip main" data-act="update-all">${esc(tf('Update All ({n})', { n }))}</button>` : ''}</div>` : ''}
     <div id="llist" class="${libWide() ? 'wide' : ''}" style="--tile:${libTile()}">${libraryGrid()}</div>
   </div>`;
@@ -2785,6 +2797,8 @@ function flipGrid(box, change) {
 }
 function libraryGrid() {
   const list = libList();
+  // Fork: the list view, with a tick on each game and actions for the ones ticked (listmode.js).
+  if ((typeof lvOn === 'function' && lvOn('library'))) return lvView('library', list);
   const wide = libWide();
   // Covers the player made bigger than 200 pixels get the bigger copy, so they stay sharp. The
   // copies are 160, 400 and 640 wide: the one that covers the tile's real size on this screen.
@@ -6224,7 +6238,8 @@ function render(keepScroll) {
 // so a page's entrance, a redraw or a resized window never moves it. Only on the Library.
 function paintTileCtl() {
   let c = document.getElementById('tilectl');
-  const want = S.view === 'library' && !!$('#llist') && !(S.settings.ui || {}).hide_tile_ctl;
+  // Not in the list view (fork, listmode.js): it has no covers to size.
+  const want = S.view === 'library' && !!$('#llist') && !(S.settings.ui || {}).hide_tile_ctl && !(typeof lvOn === 'function' && lvOn('library'));
   if (!want) { if (c) c.remove(); return; }
   const key = [curLang(), libWide()].join('|');
   if (!c) { c = document.createElement('div'); c.id = 'tilectl'; c.className = 'tile-size'; $('#app').append(c); }
@@ -7910,25 +7925,32 @@ function confirmUninstall(id) {
     if (!x) return;
     const del = !!($('#u-del', s) || {}).checked, keep = !!($('#u-keep', s) || {}).checked;
     s.remove();
-    if (S.uninstalling.has(id)) return;
-    S.uninstalling.add(id);
-    render(true);
-    let r = {};
-    try { r = (await invoke('uninstall', { id, deleteFiles: del, keepSaves: keep })) || {}; } catch (err) { S.uninstalling.delete(id); await refreshState(); render(true); return fail(err); }
-    S.uninstalling.delete(id);
-    if (window.usageUninstall) window.usageUninstall(id);
-    await keepOut(id);
-    delete S.updates[id]; await refreshState(); render(true);
-    // Some files couldn't go (still in use by something): say where they are.
-    if (r.left) toast(tf('{name} is uninstalled, but a few of its files are still in use and stayed in {path}. Close whatever is using them (or restart), then delete that folder.', { name: g.name, path: r.path }), true);
-    else if (del && r.kept && r.saves_stuck) toast(tf('{name} is uninstalled, but its folder stayed: a copy of its saves couldn\'t be made first. It\'s in {path}.', { name: g.name, path: r.path }), true);
-    else if (del && r.kept && r.copy_stuck) toast(tf('{name} is uninstalled, but its folder stayed: your copy of the game is inside it and couldn\'t be moved out. It\'s in {path}.', { name: g.name, path: r.path }), true);
-    else toast(tf('{name} is uninstalled.', { name: g.name }));
-    // The player's own files that were inside its folder: said apart, whatever else happened.
-    if (r.kept_copy) toast(tf('Your copy of the game was inside its folder, so it\'s kept in {path}.', { path: r.kept_copy }));
-    if (r.saves_kept) toast(t('A copy of its saves is kept. Install it again and put them back from its Saves tab.'));
+    uninstallNow(id, del, keep);
   });
   s.addEventListener('keydown', (e) => { if (e.key === 'Escape') s.remove(); });
+}
+// Uninstalls one game the player already said yes to: from its own window, or many at once from the
+// list view (fork, listmode.js), which says the plain "is uninstalled" once for all of them (quiet).
+async function uninstallNow(id, del, keep, quiet) {
+  const g = S.library[id];
+  // Already on its way out: a second press would only fail once the first one is done.
+  if (!g || S.uninstalling.has(id)) return;
+  S.uninstalling.add(id);
+  render(true);
+  let r = {};
+  try { r = (await invoke('uninstall', { id, deleteFiles: del, keepSaves: keep })) || {}; } catch (err) { S.uninstalling.delete(id); await refreshState(); render(true); return fail(err); }
+  S.uninstalling.delete(id);
+  if (window.usageUninstall) window.usageUninstall(id);
+  await keepOut(id);
+  delete S.updates[id]; await refreshState(); render(true);
+  // Some files couldn't go (still in use by something): say where they are.
+  if (r.left) toast(tf('{name} is uninstalled, but a few of its files are still in use and stayed in {path}. Close whatever is using them (or restart), then delete that folder.', { name: g.name, path: r.path }), true);
+  else if (del && r.kept && r.saves_stuck) toast(tf('{name} is uninstalled, but its folder stayed: a copy of its saves couldn\'t be made first. It\'s in {path}.', { name: g.name, path: r.path }), true);
+  else if (del && r.kept && r.copy_stuck) toast(tf('{name} is uninstalled, but its folder stayed: your copy of the game is inside it and couldn\'t be moved out. It\'s in {path}.', { name: g.name, path: r.path }), true);
+  else if (!quiet) toast(tf('{name} is uninstalled.', { name: g.name }));
+  // The player's own files that were inside its folder: said apart, whatever else happened.
+  if (r.kept_copy) toast(tf('Your copy of the game was inside its folder, so it\'s kept in {path}.', { path: r.kept_copy }));
+  if (r.saves_kept) toast(t('A copy of its saves is kept. Install it again and put them back from its Saves tab.'));
 }
 
 
@@ -8079,6 +8101,9 @@ async function packInstalled(id, name, games, open) {
   const ready = su && (su.inputs?.length ? su.inputs_ready : su.copy);
   if (su && su.needs && !ready) setupModal(from);
 }
+// Whether a first install asks where it goes: the first time, with more than one library, or always
+// when the player turned on Ask Where to Install. The list view's Install asks once for them all.
+const asksWhere = () => !S.settings.asked_location || (S.settings.library_dirs || []).length > 0 || !!(S.settings.ui || {}).ask_where;
 async function startInstall(id, dir, tag, anyway) {
   // A game of a recomp that carries several: the recomp installs (once), whichever game it's from.
   const from = subOf(id) ? id : '';
@@ -8096,7 +8121,7 @@ async function startInstall(id, dir, tag, anyway) {
   if (updating && hasGames(id)) toast(tf('Updating {name} updates all {n} of its games.', { name: S.library[id].name, n: S.gameSets[id].games.length }));
   // Asked where it goes: the first time, with more than one library, or always when the player
   // turned on Ask Where to Install (Easy Setup games too).
-  if (dir === undefined && !S.library[id] && (!S.settings.asked_location || (S.settings.library_dirs || []).length || (S.settings.ui || {}).ask_where)) {
+  if (dir === undefined && !S.library[id] && asksWhere()) {
     await loadLibs();
     // Big Picture asks too, as a sheet the controller can answer.
     if (document.body.classList.contains('tv-on') && window.tvLocation) return window.tvLocation(id);
@@ -10421,6 +10446,7 @@ async function act(el, e) {
   if (/^mig-/.test(a) && window.migrateAct) return window.migrateAct(a, el);
   if (/^fs-/.test(a) && window.foldersAct) return window.foldersAct(a, el);
   if (/^qv-/.test(a) && window.qvAct) return window.qvAct(a, el);
+  if (/^ls-/.test(a) && window.lvAct) return window.lvAct(a, el, e);
   switch (a) {
     case 'scan-report': e.preventDefault(); e.stopPropagation(); return invoke('open_url', { url: el.dataset.url }).catch(fail);
     case 'open': e.preventDefault(); closeMenu(); return go('game', id, el.closest('.tile') ? el : null);
