@@ -67,6 +67,14 @@ the workflow:
 
 If upstream hasn't moved, it does nothing.
 
+**Every push to fork `main` is released too.** Merging a pull request (or pushing) to `main` starts
+the same workflow: it replays onto upstream if upstream has moved, then builds and publishes that
+commit as the new **Latest** `hoarder-v<version>` release, exactly as in step 5. Installed fork
+builds look for it every hour (Check RecompLauncher Every) and, with Update RecompLauncher
+Automatically on (the default on Windows), download and install it by themselves. Pushes that only
+touch docs (`*.md`, `docs/`, `patch-notes/`) don't make a release, and a commit that is already the
+Latest release isn't published twice (the sync's own push of `main` starts a run too).
+
 ### Why replay (rebase) and not merge
 
 - The fork's changes stay a short, readable list of commits on top of upstream. `git log
