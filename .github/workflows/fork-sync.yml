@@ -21,6 +21,15 @@ name: Sync with upstream
 on:
   schedule:
     - cron: '23 9 * * *'
+  # Anything merged or pushed to fork main is built and published too, so installed fork builds
+  # pick it up by themselves (they look hourly, and install it when Update RecompLauncher
+  # Automatically is on). Docs-only pushes don't make a release.
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'patch-notes/**'
   workflow_dispatch:
     inputs:
       release:
@@ -146,9 +155,23 @@ jobs:
           node --check ui/tv.js
           npm test -- --locked
 
+      # A push to main publishes what was pushed, unless that commit already has a release (the
+      # sync's own push of main, made with FORK_SYNC_TOKEN, starts a push run too).
+      - name: Already released?
+        id: released
+        if: github.event_name == 'push' && steps.rebase.outputs.changed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .target_commitish 2>/dev/null || true)
+          if [ "$latest" = "$(git rev-parse HEAD)" ]; then
+            echo "$(git rev-parse --short HEAD) is already the Latest release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Push fork main (old tip kept as sync-backup)
         id: push
-        if: steps.rebase.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.release)
+        if: steps.rebase.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.release) || (github.event_name == 'push' && steps.released.outputs.skip != 'true')
         env:
           OLD: ${{ steps.rebase.outputs.old }}
         run: |
