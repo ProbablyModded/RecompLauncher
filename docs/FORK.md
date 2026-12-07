@@ -7,8 +7,23 @@ This repository is a fork of [elripalda/RecompLauncher](https://github.com/elrip
   and kept in `Releases/<game>/<release>/`, with its notes, without installing anything. Includes
   **Look for New Releases**: how often it checks by the clock (every hour by default).
 - **Downloads at Once** and **Unpacks at Once** (Settings → Updates → Downloads): how many downloads,
-  and how many unpacks of finished downloads, run at the same time. Unset, the launcher behaves as
-  upstream does: one download at a time, unpacks unlimited. `src-tauri/src/slots.rs`.
+  and how many unpacks of finished downloads, run at the same time. Unset: one download and one
+  unpack at a time (upstream unpacks without a limit). `src-tauri/src/slots.rs`.
+- **A slimmer launcher** (`ui/app.js` `SLIM`, `src-tauri/src/slim.rs`): no Home (it opens on the
+  Library, or the Catalog when the Library is empty), no Big Picture mode (`tv.js` isn't loaded;
+  `--bigpicture`, the tray item and Start in Big Picture do nothing), no RecompStore account or
+  sign-in (a saved sign-in is left in account.json but never read, so cloud saves and play-time
+  sync stay off), no asking for reviews, and no Report a Problem, Beta, Account, Reviews, Big
+  Picture or About in Settings (About's Export Logs and Start Over are in General). Other players'
+  reviews still show on game pages. Saved settings for all of these are kept, just not used.
+- **Installs that leave the PC usable** (`src-tauri/src/unpack_io.rs`, Settings → Updates →
+  Unpacking): an unpack runs as background disk work (Windows background mode, Linux best-effort
+  level 7, macOS throttled) and is kept to a shared byte rate (Balanced 256 MB/s, Gentle 64 MB/s,
+  Full Speed as upstream). Downloads write through a 1 MiB buffer. While the launcher's own
+  download fills the connection, a slow answer from a site no longer rests that site or turns
+  Offline on (`net.rs`, `crowded_out`), and a picture that fails meanwhile is asked for again
+  instead of being dropped (`retryLater` in `ui/app.js`). The unpack, checksum and picture code is
+  built at opt-level 3 (`[profile.release.package.*]` in Cargo.toml).
 - **Updates from this fork.** The launcher's own updater reads this repository's Latest release
   (`releases/latest/download/version.json`, set by `FORK_REPO` / `RECOMP_FORK_REPO` in
   `src-tauri/src/lib.rs`), not recomplauncher.com, so an installed fork build only ever updates to
