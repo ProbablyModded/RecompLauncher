@@ -5,6 +5,35 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+// Fork: the window's copy of the Library. Each game's `files` (every file its release put in its
+// folder) is what makes library.json big: tens of thousands of names for some games, about 80 MB
+// for a Library of a thousand. The window uses none of it, and it went to the window whole on every
+// get_state, built while the Library was locked. Serialized inside `for_window`, those are left
+// out; library.json itself is written in full as before.
+thread_local! {
+    static FOR_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`'s serializing leaves out what only the core uses (`files`, `release_file`).
+pub fn for_window<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FOR_WINDOW.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(FOR_WINDOW.with(|c| c.replace(true)));
+    f()
+}
+
+fn for_window_skips(files: &Vec<PathBuf>) -> bool {
+    files.is_empty() || FOR_WINDOW.with(|c| c.get())
+}
+
+fn for_window_skips_file(v: &Option<serde_json::Value>) -> bool {
+    v.is_none() || FOR_WINDOW.with(|c| c.get())
+}
+
 /// A copy read whole, with no errors: which file, as it was then, and its checksum.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct CopyCheck {
@@ -86,7 +115,8 @@ pub struct Installed {
     pub last_played: u64,
     /// The files the release put in the folder, relative. Everything else in it is the player's
     /// (saves, settings, mods, game files) and is what backups keep.
-    #[serde(default)]
+    /// Fork: left out of the copy sent to the window (`for_window`), which never uses it.
+    #[serde(default, skip_serializing_if = "for_window_skips")]
     pub files: Vec<PathBuf>,
     /// The player picked this version on purpose (an older one): no update nagging.
     #[serde(default)]
@@ -243,7 +273,7 @@ pub struct Installed {
     /// The catalog's copy of this release's own recomplauncher.json (and our profile, when one is
     /// pinned to this release), kept while the catalog is at this release: once a newer release is
     /// out, the catalog carries that one's, and this install still gets its own (profile::find_for).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "for_window_skips_file")]
     pub release_file: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ours_file: Option<serde_json::Value>,
@@ -1024,8 +1054,13 @@ impl Library {
             return Err(std::io::Error::other("library.json couldn't be read when the launcher started, so it isn't replaced"));
         }
         std::fs::create_dir_all(dir)?;
+        // Fork: one save at a time. Two at once (installs ending together in a bulk install) wrote
+        // the same library.json.tmp together, and one could put a mix of both in place.
+        static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let bytes = serde_json::to_vec_pretty(self)?;
+        let _turn = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = dir.join("library.json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::write(&tmp, bytes)?;
         std::fs::rename(tmp, dir.join("library.json"))
     }
 
