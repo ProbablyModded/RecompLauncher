@@ -56,7 +56,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     for (id, key) in [("go:library", "Library"), ("go:discover", "Catalog"), ("go:shots", "Screenshots"), ("go:settings", "Settings")] {
         m.append(&MenuItem::with_id(app, id, word(key), true, None::<&str>)?)?;
     }
-    m.append(&MenuItem::with_id(app, "bp", word("Big Picture mode"), true, None::<&str>)?)?;
+    if !crate::slim::NO_BIG_PICTURE {
+        m.append(&MenuItem::with_id(app, "bp", word("Big Picture mode"), true, None::<&str>)?)?;
+    }
     m.append(&PredefinedMenuItem::separator(app)?)?;
     m.append(&MenuItem::with_id(app, "quit", word("Quit RecompLauncher"), true, None::<&str>)?)?;
     Ok(m)

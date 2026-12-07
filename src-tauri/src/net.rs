@@ -7,7 +7,7 @@
 //! the launcher works from what it has on disk, and the window shows a small "Offline" mark.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -169,6 +169,34 @@ pub fn trouble_status(code: u16) -> bool {
     matches!(code, 403 | 408 | 429) || (500..600).contains(&code)
 }
 
+/// Fork: the launcher's own downloads running now (games, updates, Data Hoarder Mode's saves).
+static OWN_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one of the launcher's own downloads until it's dropped (see went_badly_as).
+pub struct OwnDownload(());
+
+impl Drop for OwnDownload {
+    fn drop(&mut self) {
+        OWN_DOWNLOADS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub fn own_download() -> OwnDownload {
+    OWN_DOWNLOADS.fetch_add(1, Ordering::Relaxed);
+    OwnDownload(())
+}
+
+fn own_downloads_running() -> bool {
+    // Never in the tests: they download in parallel with the ones that check resting and Offline.
+    !cfg!(test) && OWN_DOWNLOADS.load(Ordering::Relaxed) > 0
+}
+
+/// A failure that only says nothing came back in time, while the launcher's own download was
+/// using the connection.
+fn crowded_out(answered: bool, after: Option<u64>, downloading: bool) -> bool {
+    downloading && !answered && after.is_none()
+}
+
 /// Called once each time the site comes back after being Offline (lib.rs asks for the list again).
 static ON_BACK: OnceLock<fn(&AppHandle)> = OnceLock::new();
 
@@ -255,6 +283,14 @@ fn went_badly(url: &str, after: Option<u64>, started: Instant) {
 /// `answered`: the site sent a trouble status (busy), rather than no answer at all.
 fn went_badly_as(url: &str, after: Option<u64>, started: Instant, answered: bool) {
     let k = key(url);
+    // Fork: no answer in time while the launcher's own download fills the connection says the
+    // connection is full, not that the site is down. Resting the site (or going Offline) then left
+    // pictures missing and pages unable to load for up to an hour after the download ended. A site
+    // that answers "busy", or says when to come back, is still left alone.
+    if crowded_out(answered, after, own_downloads_running()) {
+        crate::trail::note(&format!("note: {k} was slow during a download; not resting it"));
+        return;
+    }
     let secs = {
         let mut g = GATES.lock().unwrap();
         let gate = g.get_or_insert_with(HashMap::new).entry(k.clone()).or_default();
@@ -659,6 +695,24 @@ mod tests {
         assert!(resting(u, true));
         went_well(u);
         assert!(!resting(u, false));
+    }
+
+    #[test]
+    fn no_answer_during_a_download_is_the_connection_being_full() {
+        assert!(crowded_out(false, None, true));
+        assert!(!crowded_out(false, None, false));
+    }
+
+    #[test]
+    fn a_busy_site_is_rested_even_during_a_download() {
+        assert!(!crowded_out(true, None, true));
+        assert!(!crowded_out(false, Some(60), true));
+    }
+
+    #[test]
+    fn own_downloads_are_counted_while_they_run() {
+        let _d = own_download();
+        assert!(OWN_DOWNLOADS.load(Ordering::Relaxed) > 0);
     }
 }
 

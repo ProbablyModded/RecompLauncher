@@ -12,17 +12,29 @@ const fn = (src, name) => src.match(new RegExp(`^(?:async )?function ${name}\\([
 const line = (name) => app.match(new RegExp(`^const ${name} = .*$`, 'm'))[0];
 
 function context(ui) {
-  const c = vm.createContext({ S: { settings: { ui } }, t: (s) => s, esc: String, tf: (s) => s });
+  const c = vm.createContext({ S: { settings: { ui } }, t: (s) => s, esc: String, tf: (s) => s, N_: (s) => s });
   c.row = (b, s, ctl) => `<row ${b}>${ctl}</row>`;
-  vm.runInContext(['DL_AT_ONCE', 'UNPACK_AT_ONCE', 'dlAtOnce', 'unpackAtOnce'].map(line).join('\n'), c);
-  vm.runInContext(['atOnceSel', 'atOnceRows', 'sendLimits', 'progLabel'].map((n) => fn(app, n)).join('\n'), c);
+  vm.runInContext(['DL_AT_ONCE', 'UNPACK_AT_ONCE', 'dlAtOnce', 'unpackAtOnce', 'UNPACK_PACES', 'unpackPace'].map(line).join('\n'), c);
+  vm.runInContext(['atOnceSel', 'atOnceRows', 'unpackPaceSel', 'sendLimits', 'progLabel'].map((n) => fn(app, n)).join('\n'), c);
   return c;
 }
 
-test('unset, one download at a time and unpacks unlimited, as the launcher always did', () => {
+test('unset, one download and one unpack at a time, unpacking balanced', () => {
   const html = context({}).atOnceRows((b, s, ctl) => `<row ${b}>${ctl}</row>`, {});
   assert.match(html, /data-act="dl-max"[^]*<option value="1" selected>1<\/option>/);
-  assert.match(html, /data-act="unpack-max"[^]*<option value="0" selected>No Limit<\/option>/);
+  assert.match(html, /data-act="unpack-max"[^]*<option value="1" selected>1<\/option>/);
+  assert.match(html, /data-act="unpack-pace"[^]*<option value="balanced" selected>Balanced<\/option>/);
+});
+
+test('No Limit for unpacks picked before is kept', () => {
+  const c = context({});
+  assert.equal(vm.runInContext('unpackAtOnce({ unpack_max: 0 })', c), 0);
+});
+
+test('an unknown unpacking pace is balanced', () => {
+  const c = context({});
+  assert.equal(vm.runInContext('unpackPace({ unpack_pace: "warp" })', c), 'balanced');
+  assert.equal(vm.runInContext('unpackPace({ unpack_pace: "gentle" })', c), 'gentle');
 });
 
 test('the picked limits are shown and sent to the app', async () => {
@@ -34,7 +46,7 @@ test('the picked limits are shown and sent to the app', async () => {
   let sent;
   c.invoke = async (command, args) => { sent = { command, args }; };
   await c.sendLimits();
-  assert.deepEqual(JSON.parse(JSON.stringify(sent)), { command: 'download_limits', args: { mb: 5, slowPlaying: true, downloads: 3, unpacks: 2 } });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), { command: 'download_limits', args: { mb: 5, slowPlaying: true, downloads: 3, unpacks: 2, pace: 'balanced' } });
 });
 
 test('No Limit for downloads is kept as 0, not put back to one', () => {

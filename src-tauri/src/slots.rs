@@ -11,9 +11,10 @@ use std::time::Duration;
 /// Downloads of games and updates (and Data Hoarder Mode's saves). One at a time unless the player
 /// picks more, which is how the launcher has always worked.
 pub static DOWNLOADS: Slots = Slots::new(1);
-/// Unpacking a finished download into its game folder (or staging an installer). No limit unless
-/// the player picks one: unpacking is mostly the drive's work, and a slow drive is the reason to.
-pub static UNPACKS: Slots = Slots::new(0);
+/// Unpacking a finished download into its game folder. Fork: one at a time unless the player picks
+/// more. Unpacking is the drive's work, and several at once on one drive is slower than one after
+/// another and is what makes the PC stutter while updates come in.
+pub static UNPACKS: Slots = Slots::new(1);
 
 /// How often a waiting one looks for a free slot, and for its cancel.
 const LOOK_EVERY: Duration = Duration::from_millis(300);

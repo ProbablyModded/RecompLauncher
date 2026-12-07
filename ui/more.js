@@ -227,7 +227,8 @@ const VERDICT_ICON = {
 const rvIcon = (k) => `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${VERDICT_ICON[k]}</svg>`;
 // Asking after a long session is the player's to turn off (Don't Ask Me Again, or Settings >
 // Reviews, which turns it back on). On until they do.
-const reviewAskOn = () => (S.settings.ui || {}).review_ask !== false;
+// Fork (SLIM, app.js): no account, so no reviews to write and nothing is asked.
+const reviewAskOn = () => !(typeof SLIM === 'object' && SLIM.account) && (S.settings.ui || {}).review_ask !== false;
 const setReviewAsk = (on) => saveUi({ review_ask: !!on }, true);
 // A game the account has a review of already, written on this PC or any other.
 const reviewedAlready = (id) => ((S.myReports && S.myReports.list) || []).some((x) => x.app === id);

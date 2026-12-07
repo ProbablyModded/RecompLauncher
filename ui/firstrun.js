@@ -5,7 +5,9 @@
   'use strict';
   const STEPS = ['lang', 'welcome', 'play', 'games', 'library', 'choices', 'data', 'account', 'cloud', 'done'];
   // Cloud saves for every game is only a question once they're signed in.
-  const steps = () => STEPS.filter((k) => k !== 'cloud' || (S.account && S.account.signedIn));
+  // Fork (SLIM, app.js): no Big Picture to pick and no account to sign in to.
+  const slim = (k) => typeof SLIM !== 'undefined' && ((SLIM.bigPicture && k === 'play') || (SLIM.account && (k === 'account' || k === 'cloud')));
+  const steps = () => STEPS.filter((k) => !slim(k) && (k !== 'cloud' || (S.account && S.account.signedIn)));
   const O = { el: null, step: 0, scanning: false, scanned: false, dir: 1 };
   const LOGO = '<svg viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="oobg" x1="0" y1="38" x2="0" y2="218" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#34f2e8"/><stop offset="1" stop-color="#377bb6"/></linearGradient></defs><g fill="url(#oobg)" transform="translate(4 -2)"><path d="M40 40H88V168H116L64 220L12 168H40Z"/><path d="M104 40H172L216 84V116L180 152H104V116H164L180 100V92L164 76H104Z"/><path d="M132 168H184L236 220H184Z"/></g></svg>';
   const ICON = {
@@ -279,7 +281,7 @@
     O.el.classList.add('out');
     const tv = !!S.settings.start_in_tv;
     setTimeout(() => { if (O.el) O.el.remove(); O.el = null; }, 450);
-    S.view = 'home';
+    S.view = typeof SLIM !== 'undefined' && SLIM.home ? 'discover' : 'home';
     S.anim = 'enter';
     render(true);
     if (tv && window.startTV) window.startTV();
