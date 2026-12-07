@@ -38,6 +38,8 @@ pub mod hoard;
 mod folders;
 mod folders_move;
 mod slots;
+mod slim;
+mod unpack_io;
 pub mod info;
 pub mod inputs;
 pub mod ingame;
@@ -1365,13 +1367,15 @@ fn pause(st: State<'_, App>, id: String) {
 }
 
 /// The player's download speed limit (MB a second, 0 for none), whether downloads slow down
-/// while a game is running, and how many downloads and unpacks run at once (0 for no limit; left
-/// out, the launcher's own: one download at a time, unpacks unlimited).
+/// while a game is running, how many downloads and unpacks run at once (0 for no limit; left out,
+/// the fork's own: one of each at a time) and how hard unpacking leans on the drive (unpack_io.rs;
+/// left out, balanced).
 #[tauri::command(async)]
-fn download_limits(mb: f64, slow_playing: bool, downloads: Option<usize>, unpacks: Option<usize>) {
+fn download_limits(mb: f64, slow_playing: bool, downloads: Option<usize>, unpacks: Option<usize>, pace: Option<String>) {
     install::set_limits((mb.max(0.0) * 1048576.0) as u64, slow_playing);
     slots::DOWNLOADS.set_limit(downloads.unwrap_or(1));
-    slots::UNPACKS.set_limit(unpacks.unwrap_or(0));
+    slots::UNPACKS.set_limit(unpacks.unwrap_or(1));
+    unpack_io::set_pace(unpack_io::Pace::from_name(pace.as_deref().unwrap_or("")));
 }
 
 /// Holds a game in `App::uninstalling` while `uninstall` runs. Dropped on every way out of it,
@@ -11890,7 +11894,7 @@ fn second_launch(app: &AppHandle, argv: Vec<String>) {
         }
         None => {
             show_main(app);
-            if argv.iter().any(|a| a == "--bigpicture") {
+            if !slim::NO_BIG_PICTURE && argv.iter().any(|a| a == "--bigpicture") {
                 // The game a shortcut starts from now on follows it, without waiting for the page.
                 launcher_in_tv(true);
                 let _ = app.emit("bigpicture", true);
@@ -12192,7 +12196,7 @@ pub fn run() {
                 let _ = lib.save(&dir);
             }
             // Big Picture at start only once setup is done: the first-run setup is always in a window.
-            let tv = launcher_starts_in_tv(&std::env::args().collect::<Vec<_>>(), lib.settings.start_in_tv, lib.settings.setup_done);
+            let tv = !slim::NO_BIG_PICTURE && launcher_starts_in_tv(&std::env::args().collect::<Vec<_>>(), lib.settings.start_in_tv, lib.settings.setup_done);
             // ReShade left in a game's folder by a start that didn't finish (the launcher closed
             // while the game ran): taken away now.
             {

@@ -72,6 +72,8 @@ pub async fn download_split(
     use std::sync::Mutex;
     const WORKERS: usize = 8;
     const CHUNK: u64 = 8 << 20;
+    // Fork: as download_with_api.
+    let _own = crate::net::own_download();
     // Does it send parts, and how big is it? One byte asked for says both. Where it ends up after
     // redirects is where every chunk is asked for, so each one doesn't go through them again.
     let probe = crate::ech::send(http.get(url).header(reqwest::header::RANGE, "bytes=0-0").timeout(Duration::from_secs(30))).await;
@@ -108,7 +110,9 @@ pub async fn download_split(
         let (http, first, url, part, done, cancel, queue, best) = (http.clone(), landed.clone(), url.to_string(), part.clone(), done.clone(), cancel.clone(), queue.clone(), best.clone());
         tasks.push(tokio::spawn(async move {
             use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-            let mut out = tokio::fs::OpenOptions::new().write(true).open(&part).await?;
+            // Fork: buffered, as the single download is; a seek to a new piece writes out the buffer.
+            let file = tokio::fs::OpenOptions::new().write(true).open(&part).await?;
+            let mut out = tokio::io::BufWriter::with_capacity(1 << 20, file);
             loop {
                 let next = queue.lock().unwrap().pop_front();
                 let Some((from, to)) = next else { break };
@@ -356,6 +360,8 @@ async fn download_with_api(
     report: &(dyn Fn(Progress) + Send + Sync),
     api: Option<&str>,
 ) -> Result<Downloaded, Error> {
+    // Fork: while it runs, slow answers elsewhere aren't taken for sites being down (net.rs).
+    let _own = crate::net::own_download();
     fs::create_dir_all(dir)?;
     let safe = file_name_for(&asset.name);
     let file = dir.join(&safe);
@@ -390,7 +396,9 @@ async fn download_with_api(
         let _ = std::fs::remove_file(part);
         Error::Cancelled
     };
-    let mut out: Option<tokio::fs::File> = None;
+    // Fork: through a 1 MiB buffer, so the drive gets a few large writes instead of one per network
+    // packet. Every way out of an attempt that carries on later flushes it first.
+    let mut out: Option<tokio::io::BufWriter<tokio::fs::File>> = None;
     let mut done = have;
     let mut total;
     let mut tries = 0u32;
@@ -501,7 +509,8 @@ async fn download_with_api(
         let last_modified = r.headers().get(reqwest::header::LAST_MODIFIED).and_then(|v| v.to_str().ok());
         uploaded = last_modified.and_then(uploaded_at);
         if out.is_none() {
-            out = Some(if resumed { tokio::fs::OpenOptions::new().append(true).open(&part).await? } else { tokio::fs::File::create(&part).await? });
+            let f = if resumed { tokio::fs::OpenOptions::new().append(true).open(&part).await? } else { tokio::fs::File::create(&part).await? };
+            out = Some(tokio::io::BufWriter::with_capacity(1 << 20, f));
         }
         let f = out.as_mut().unwrap();
         let mut stream = r.bytes_stream();
@@ -603,7 +612,10 @@ fn inside(name: &str) -> Option<PathBuf> {
 }
 
 fn unzip(file: &Path, to: &Path) -> Result<(), Error> {
-    let mut z = zip::ZipArchive::new(fs::File::open(file)?).map_err(|e| Error::Msg(format!("Couldn't open the zip: {e}")))?;
+    // Fork: read through a buffer, so the zip's index and each entry's header aren't read a few
+    // bytes at a time.
+    let read = io::BufReader::with_capacity(1 << 20, fs::File::open(file)?);
+    let mut z = zip::ZipArchive::new(read).map_err(|e| Error::Msg(format!("Couldn't open the zip: {e}")))?;
     #[cfg(unix)]
     let mut links = Vec::new();
     for i in 0..z.len() {
@@ -632,7 +644,7 @@ fn unzip(file: &Path, to: &Path) -> Result<(), Error> {
             fs::create_dir_all(d)?;
         }
         let mut out = fs::File::create(&dest)?;
-        io::copy(&mut e, &mut out)?;
+        crate::unpack_io::copy(&mut e, &mut out)?;
         #[cfg(unix)]
         if let Some(mode) = e.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
@@ -712,7 +724,7 @@ fn un7z(file: &Path, to: &Path) -> Result<(), Error> {
                 fs::create_dir_all(d)?;
             }
             let mut out = fs::File::create(&dest)?;
-            io::copy(reader, &mut out)?;
+            crate::unpack_io::copy(reader, &mut out)?;
         }
         Ok(true)
     })
@@ -728,7 +740,7 @@ fn untar(file: &Path, to: &Path, k: &str) -> Result<(), Error> {
         "tar.zst" => Box::new(zstd::stream::read::Decoder::with_buffer(f)?),
         _ => Box::new(flate2::read::GzDecoder::new(f)),
     };
-    let mut t = tar::Archive::new(read);
+    let mut t = tar::Archive::new(crate::unpack_io::PacedRead(read));
     t.set_preserve_permissions(true);
     t.unpack(to)?;
     Ok(())
@@ -1045,6 +1057,8 @@ fn stage_with(file: &Path, staging: &Path, strip_top: bool) -> Result<Staged, Er
     }
     let _ = fs::remove_dir_all(staging);
     fs::create_dir_all(staging)?;
+    // Fork: the unpack is background work for the drive while it runs (unpack_io.rs).
+    let _background = crate::unpack_io::background();
     match k {
         "zip" => unzip(file, staging)?,
         "7z" => un7z(file, staging)?,

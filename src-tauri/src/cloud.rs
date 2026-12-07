@@ -63,6 +63,10 @@ fn file(dir: &Path) -> PathBuf {
 static ACCOUNT_FILE: Mutex<()> = Mutex::new(());
 
 fn load(dir: &Path) -> Option<Account> {
+    // Fork (slim.rs): nobody is ever signed in. The tests still sign in and out to check the rest.
+    if crate::slim::NO_ACCOUNT && !cfg!(test) {
+        return None;
+    }
     let _guard = ACCOUNT_FILE.lock().unwrap();
     let mut a = std::fs::read(file(dir)).ok().and_then(|b| serde_json::from_slice::<Account>(&b).ok())?;
     if !a.sealed.is_empty() {
@@ -124,6 +128,9 @@ const NO_UID: &str = "signed-in-without-id";
 /// The signed-in account's id, empty when nobody is. For the save notes (saves::state), which
 /// are read often: it reads account.json only, never the sealed token.
 pub(crate) fn account_uid(dir: &Path) -> String {
+    if crate::slim::NO_ACCOUNT && !cfg!(test) {
+        return String::new();
+    }
     let _guard = ACCOUNT_FILE.lock().unwrap();
     let Some(a) = std::fs::read(file(dir)).ok().and_then(|b| serde_json::from_slice::<Account>(&b).ok()) else {
         return String::new();
@@ -564,6 +571,9 @@ fn qr_svg(text: &str) -> String {
 /// A code for this PC. `create`: the website shows "make an account" first.
 #[tauri::command]
 pub async fn account_start(app: AppHandle, create: bool) -> Res<LinkStart> {
+    if crate::slim::NO_ACCOUNT {
+        return Err(Error::Msg("Signing in is turned off in this build.".into()));
+    }
     let v = post(&app, "link-start", json!({"device": saves::device_name(), "os": std::env::consts::OS, "version": env!("CARGO_PKG_VERSION")}), false).await?;
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (code, poll) = (s("code"), s("poll"));

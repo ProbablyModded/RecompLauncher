@@ -106,6 +106,42 @@ lto = true
 opt-level = "s"
 strip = true
 
+# Fork: the code that unpacks, checks and decodes is built for speed, not size. These run over
+# every byte of a download and every picture, and "s" makes them noticeably slower; the rest of
+# the launcher stays small.
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.flate2]
+opt-level = 3
+[profile.release.package.zip]
+opt-level = 3
+[profile.release.package.sevenz-rust]
+opt-level = 3
+[profile.release.package.lzma-rust]
+opt-level = 3
+[profile.release.package.liblzma-sys]
+opt-level = 3
+[profile.release.package.zstd-sys]
+opt-level = 3
+[profile.release.package.bzip2-sys]
+opt-level = 3
+[profile.release.package.tar]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
+
 # Debug builds without debug info for the libraries (much smaller and faster to link).
 [profile.dev.package."*"]
 debug = false

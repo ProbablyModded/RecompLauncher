@@ -31,13 +31,21 @@ window.fold = fold;
 window.looksHere = () => S.os === 'windows' || S.os === 'linux';
 const AI_USE = { code: N_('code'), art: N_('art'), text: N_('writing'), audio: N_('voice or music') };
 
+// Fork (slim): what this launcher leaves out, so it starts and runs lighter. Home: the Library
+// (or the Catalog) opens instead and Home's list is never fetched. Big Picture mode: tv.js isn't
+// loaded, so nothing starts it. Account: never signed in (src-tauri/src/slim.rs), so nothing
+// asks for a review or a sign-in; other players' reviews still show on game pages. The Settings
+// sections in `sections` are gone; About's Export Logs and Start Over moved to General. Settings
+// saved for any of these stay in settings.json untouched and are simply not used. It's read through
+// typeof, so upstream's tests that load parts of this file without it see the launcher as it was.
+const SLIM = { home: true, account: true, bigPicture: true, sections: new Set(['report', 'beta', 'account', 'reviews', 'bigpicture', 'about']) };
 const S = {
   os: 'windows', arch: 'x64', version: '', site: 'https://recomplauncher.com',
   // settingsMissing: the settings haven't come in from the core yet, so they're changed here but never
   // written back (a half-empty copy would be refused, or lose the real ones).
   library: {}, arts: {}, settings: {}, settingsMissing: true, running: new Set(), uninstalling: new Set(), setupJobs: {}, jobs: {}, recent: [], roms: [], owned: {}, steam: false, pc: null, libs: [], shots: {},
   cat: null, offline: false, updates: {}, rels: {}, builds: {}, reports: {}, runCounts: {}, info: {}, mods: {}, modList: {}, news: null, modQ: '', setup: {}, looks: {}, gb: {}, modSrc: {}, easy: new Set(), easyAll: new Set(), sup: {}, shelf: {}, slide: 0, lq: '',
-  view: 'home', arg: null, back: [], q: '', dev: {}, setTab: 'general', endedOpen: false,
+  view: (typeof SLIM === 'object' && SLIM.home) ? 'library' : 'home', arg: null, back: [], q: '', dev: {}, setTab: 'general', endedOpen: false,
   find: { genre: '', origin: '', sort: 'popular', mine: true, great: false, easy: false, hideEnded: false },
   lib: { sel: null, filter: 'all', sort: 'played' },
   tab: 'overview',
@@ -230,14 +238,18 @@ const cloudOn = (g) => (g && g.cloud != null ? g.cloud === true : (S.settings.ui
 // whenever they change.
 const DL_LIMITS = [0, 1, 2, 5, 10, 25, 50];
 // How many downloads, and how many unpacks, run at the same time (0 is no limit). Unset keeps the
-// launcher's own: one download at a time, unpacks unlimited.
+// fork's own: one download and one unpack at a time (several unpacks on one drive are slower
+// than one after another, and are what makes the PC stutter).
 const DL_AT_ONCE = [1, 2, 3, 4, 6, 8, 0];
 const UNPACK_AT_ONCE = [1, 2, 3, 4, 0];
 const dlAtOnce = (ui) => (ui.dl_max == null ? 1 : Number(ui.dl_max) || 0);
-const unpackAtOnce = (ui) => Number(ui.unpack_max) || 0;
+const unpackAtOnce = (ui) => (ui.unpack_max == null ? 1 : Number(ui.unpack_max) || 0);
+// Fork: how hard unpacking leans on the drive (src-tauri/src/unpack_io.rs). Unset is balanced.
+const UNPACK_PACES = [['balanced', N_('Balanced')], ['gentle', N_('Gentle')], ['full', N_('Full Speed')]];
+const unpackPace = (ui) => (UNPACK_PACES.some(([k]) => k === ui.unpack_pace) ? ui.unpack_pace : 'balanced');
 function sendLimits() {
   const ui = S.settings.ui || {};
-  return invoke('download_limits', { mb: Number(ui.dl_limit) || 0, slowPlaying: ui.dl_slow_play !== false, downloads: dlAtOnce(ui), unpacks: unpackAtOnce(ui) }).catch(() => {});
+  return invoke('download_limits', { mb: Number(ui.dl_limit) || 0, slowPlaying: ui.dl_slow_play !== false, downloads: dlAtOnce(ui), unpacks: unpackAtOnce(ui), pace: unpackPace(ui) }).catch(() => {});
 }
 // Once, for a sidebar saved before Beta 26: Discover goes second (after Home) and Achievements to
 // the bottom, where new players have them. The player can move them again after that.
@@ -1479,7 +1491,7 @@ function buttonGuide(g = padGlyph) {
   return [
     [`<small>${esc(t('Hold'))}</small>${g('view')}`, t('Quick menu'), t('While you play. Ctrl+F12 on a keyboard.')],
     [g('view') + plus + g('rb'), t('Screenshot'), t('While you play. F12 on a keyboard.')],
-    [`<small>${esc(t('Hold'))}</small>${g('menu')}`, t('Big Picture mode'), t('Opens it from the desktop view.')],
+    ...((typeof SLIM === 'object' && SLIM.bigPicture) ? [] : [[`<small>${esc(t('Hold'))}</small>${g('menu')}`, t('Big Picture mode'), t('Opens it from the desktop view.')]]),
     [g('lb') + g('rb'), t('Sections'), t('Moves between Home, Library and the rest.')],
     [g('a') + g('b'), t('Select and back'), t('Opens, picks and changes things, or goes back.')],
     [g('y'), t('Game page'), t('On a game, opens its page.')],
@@ -2100,6 +2112,7 @@ const HOME_ROWS = ['played', 'favs', 'ready', '@app_home', 'updated', 'follow', 
 // (at most once a minute), so a change in the admin shows the next time a player opens Home.
 let homeAt = 0;
 async function homeSync() {
+  if ((typeof SLIM === 'object' && SLIM.home)) return;
   homeAt = Date.now();
   const before = JSON.stringify(S.home || null);
   let v = null;
@@ -3312,7 +3325,7 @@ function runsCard(a) {
   const all = runTally(rep.counts);
   // Reviewed already: the same button opens the review to change, with what was said before.
   const mine = myReviewOf(a.id);
-  const say = inst ? `<button type="button" class="btn main" data-act="run-say" data-id="${esc(a.id)}">${esc(mine ? t('Edit Your Review') : t('Write a Review'))}</button>` : '';
+  const say = inst && !(typeof SLIM === 'object' && SLIM.account) ? `<button type="button" class="btn main" data-act="run-say" data-id="${esc(a.id)}">${esc(mine ? t('Edit Your Review') : t('Write a Review'))}</button>` : '';
   // More than the card shows: every one in All Reviews, in the launcher. Otherwise the site's page.
   const items = rep.items || [];
   const rest = items.length > 3
@@ -5037,6 +5050,7 @@ document.addEventListener('change', (e) => {
   if (el.matches('[data-act="dl-limit"]')) { saveUi({ dl_limit: Number(el.value) || 0 }).then(sendLimits); return; }
   if (el.matches('[data-act="dl-max"]')) { saveUi({ dl_max: Number(el.value) || 0 }).then(sendLimits); return; }
   if (el.matches('[data-act="unpack-max"]')) { saveUi({ unpack_max: Number(el.value) || 0 }).then(sendLimits); return; }
+  if (el.matches('[data-act="unpack-pace"]')) { saveUi({ unpack_pace: el.value }).then(sendLimits); return; }
   if (el.matches('[data-act="check-every"]')) { saveSettings({ [el.dataset.k]: Math.max(1, Number(el.value) || 1) }); return; }
   if (el.matches('[data-act="hoard-every"]')) { saveSettings({ hoard_every_hours: Math.max(1, Number(el.value) || 1) }); return; }
   if (el.matches('[data-act="proxy-mode"]')) { if (el.value === 'custom') { S.proxyMode = 'custom'; setSection('network', false); } else saveProxy(el.value); return; }
@@ -5853,6 +5867,10 @@ function pathGroup(g) {
     + (g.foot ? `<p class="pl-foot">${g.foot}</p>` : '')
     + (g.more ? `<div class="card">${g.more}</div>` : '') + '</section>';
 }
+// Opens On's choices. Without Home (SLIM) the Library is the default (''), and a saved 'library'
+// shows as that same choice.
+const startPages = () => ((typeof SLIM === 'object' && SLIM.home) ? [['', t('Library')], ['discover', t('Catalog')]] : [['', t('Home')], ['discover', t('Catalog')], ['library', t('Library')]]);
+const startPageOf = (ui) => ((typeof SLIM === 'object' && SLIM.home) && ui.start_page === 'library' ? '' : ui.start_page || '');
 function pageSettings() {
   const st = S.settings, ui = st.ui || {}, sw = (k, on, label, act = 'toggle', off = false) => `<button type="button" class="switch" role="switch" aria-checked="${!!on && !off}" aria-label="${esc(label)}" data-act="${act}" data-k="${k}"${off ? ' disabled' : ''}></button>`;
   const libs = S.libs.length ? S.libs : [{ path: st.library_dir, default: true, games: Object.keys(S.library).length }];
@@ -5869,8 +5887,12 @@ function pageSettings() {
   const keptFolder = keptIn(libDir);
   const keptOpen = `<button type="button" class="btn sm" data-act="folder" data-path="${esc(keptFolder)}">${esc(t('Open'))}</button>`;
   const keepCtl = st.keep_downloads && libDir ? `<span class="set-ctl2">${keptOpen}${keepToggle}</span>` : keepToggle;
-  const shown = (k) => (k !== 'pc' || S.pc) && (k !== 'dev' || devAllowed());
+  const shown = (k) => (k !== 'pc' || S.pc) && (k !== 'dev' || devAllowed()) && !(typeof SLIM === 'object' && SLIM.sections.has(k));
   const sec = SET_SECTIONS.some(([k]) => k === S.setTab && shown(k)) ? S.setTab : 'general';
+  // About's last two groups; General has them too when About is gone (SLIM).
+  const startOver = () => group(t('Troubleshoot'), row(t('Export Logs'), t('Saves the launcher\'s and your games\' logs in one zip on your desktop, to attach wherever you ask for help.'), `<button type="button" class="btn" data-act="export-logs">${esc(t('Export Logs'))}</button>`))
+        + group(t('Start over'), row(t('Reset settings'), t('Every setting goes back to how it started. Your games, saves, library folders and pinned games stay.'), `<button type="button" class="btn" data-act="reset" data-k="settings">${esc(t('Reset settings'))}</button>`)
+          + row(t('First-time setup'), t('Go through first-time setup again. Nothing is deleted.'), `<button type="button" class="btn" data-act="reset" data-k="setup">${esc(t('Run it again'))}</button>`));
   let body = '';
   switch (sec) {
     case 'general':
@@ -5889,7 +5911,8 @@ function pageSettings() {
           + row(t('Share anonymous usage stats'), t('When the launcher is open and which recomps are being played, under a random ID that isn\'t linked to you or your account.'), sw('share_stats', st.data_asked && st.share_stats, t('Share anonymous usage stats')))
           + row(t('Your IDs'), S.ids ? tf('Diagnostics {a} · Stats {b}. Quote them to have what was sent removed. A reset starts new ones.', { a: S.ids.usage.slice(0, 8), b: S.ids.stats.slice(0, 8) }) : t('Quote them to have what was sent removed. A reset starts new ones.'), `<span class="set-ctl2"><button type="button" class="btn" data-act="copy-ids">${esc(t('Copy'))}</button><button type="button" class="btn" data-act="reset-ids">${esc(t('Reset'))}</button></span>`))
         + (S.canStartAtLogin ? group(t('Starting up'), row(t('Start with your PC'), startAtLoginNote(), sw('start_at_login', st.start_at_login, t('Start with your PC')))) : '')
-        + group(t('When you close the window'), row(t('Close to tray'), t('Keep RecompLauncher running when you close the window. Turn off to exit on close. Quit always exits.'), sw('close_to_tray', st.close_to_tray, t('Close to tray'))));
+        + group(t('When you close the window'), row(t('Close to tray'), t('Keep RecompLauncher running when you close the window. Turn off to exit on close. Quit always exits.'), sw('close_to_tray', st.close_to_tray, t('Close to tray'))))
+        + ((typeof SLIM === 'object' && SLIM.sections.has('about')) ? startOver() : '');
       break;
     case 'report':
       body = window.reportSection ? window.reportSection(group) : '';
@@ -5985,8 +6008,8 @@ function pageSettings() {
     case 'look':
       body = group(t('Appearance'), `<div class="set-row"><div class="k"><b>${esc(t('Theme'))}</b><span>${esc(t('Dark, black for OLED screens, or light.'))}</span></div><div class="seg" role="radiogroup" aria-label="${esc(t('Theme'))}">${[['dark', t('Dark')], ['oled', t('OLED')], ['light', tc('Light|theme')]].map(([k, n]) => `<button type="button" role="radio" aria-checked="${(ui.theme === 'light' ? 'light' : ui.oled ? 'oled' : 'dark') === k}" data-act="theme" data-k="${k}">${esc(n)}</button>`).join('')}</div></div>`
         + `<div class="set-row"><div class="k"><b>${esc(t('Text Size'))}</b><span>${esc(t('Bigger or smaller text, buttons and covers. Ctrl with + or - works too.'))}</span></div><div class="seg" role="radiogroup" aria-label="${esc(t('Text Size'))}">${UI_SCALES.map((k) => `<button type="button" role="radio" aria-checked="${uiScale() === k}" data-act="ui-scale" data-k="${k}">${Math.round(k * 100)}%</button>`).join('')}</div></div>`
-        + `<div class="set-row"><div class="k"><b>${esc(t('Opens On'))}</b><span>${esc(t('The page you see when the launcher opens.'))}</span></div><div class="seg" role="radiogroup" aria-label="${esc(t('Opens On'))}">${[['', t('Home')], ['discover', t('Catalog')], ['library', t('Library')]].map(([k, n]) => `<button type="button" role="radio" aria-checked="${(ui.start_page || '') === k}" data-act="start-page" data-k="${k}">${esc(n)}</button>`).join('')}</div></div>`
-        + row(t('Featured Banner on Home'), t('The slideshow of recomps at the top of Home. Turn it off and Home starts with Jump back in.'), sw('hide_hero', !ui.hide_hero, t('Featured Banner on Home'), 'ui-toggle'))
+        + `<div class="set-row"><div class="k"><b>${esc(t('Opens On'))}</b><span>${esc(t('The page you see when the launcher opens.'))}</span></div><div class="seg" role="radiogroup" aria-label="${esc(t('Opens On'))}">${startPages().map(([k, n]) => `<button type="button" role="radio" aria-checked="${startPageOf(ui) === k}" data-act="start-page" data-k="${k}">${esc(n)}</button>`).join('')}</div></div>`
+        + ((typeof SLIM === 'object' && SLIM.home) ? '' : row(t('Featured Banner on Home'), t('The slideshow of recomps at the top of Home. Turn it off and Home starts with Jump back in.'), sw('hide_hero', !ui.hide_hero, t('Featured Banner on Home'), 'ui-toggle')))
         + row(t('Compact sidebar'), t('Only the icons and your pinned games\' covers. The button at the bottom of the sidebar does the same.'), sw('mini', ui.mini, t('Compact sidebar'), 'ui-toggle'))
         + row(t('Cover Size Slider'), t('The slider at the bottom right of the Library, for the size of its covers and to switch to wide tiles.'), sw('hide_tile_ctl', !ui.hide_tile_ctl, t('Cover Size Slider'), 'ui-toggle'))
         + row(t('Covers Only'), t('Hide the names under game covers in the Library and on Home.'), sw('hide_names', ui.hide_names, t('Covers Only'), 'ui-toggle'))
@@ -6053,9 +6076,7 @@ function pageSettings() {
         // Making achievements is on the website; the launcher only has the way there.
         + group(t('Community'), (discordUrl() ? row(t('Discord'), t('News, help with a game, and a place to send your logs.'), `<button type="button" class="btn" data-act="url" data-url="${esc(discordUrl())}">${DISCORD}${esc(t('Join the Discord'))}</button>`) : '')
           + row(t('Make Achievements'), t('Pick a game, team up with other makers and build its achievements together.'), `<button type="button" class="btn" data-act="url" data-url="${SITE}/achievements/make">${esc(t('On recomplauncher.com'))}</button>`))
-        + group(t('Troubleshoot'), row(t('Export Logs'), t('Saves the launcher\'s and your games\' logs in one zip on your desktop, to attach wherever you ask for help.'), `<button type="button" class="btn" data-act="export-logs">${esc(t('Export Logs'))}</button>`))
-        + group(t('Start over'), row(t('Reset settings'), t('Every setting goes back to how it started. Your games, saves, library folders and pinned games stay.'), `<button type="button" class="btn" data-act="reset" data-k="settings">${esc(t('Reset settings'))}</button>`)
-          + row(t('First-time setup'), t('Go through first-time setup again. Nothing is deleted.'), `<button type="button" class="btn" data-act="reset" data-k="setup">${esc(t('Run it again'))}</button>`));
+        + startOver();
   }
   return `<div class="page set-page"><div class="head"><div><h1>${esc(t('Settings'))}</h1></div></div>
     <div class="set-wrap"><nav class="set-nav" aria-label="${esc(t('Settings'))}">${SET_SECTIONS.filter(([k]) => shown(k)).map(([k, n]) => `<button type="button" class="set-tab${k === sec ? ' on' : ''}" data-act="set-tab" data-k="${k}"${k === sec ? ' aria-current="page"' : ''}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SET_ICONS[k]}</svg><span>${esc(t(n))}</span></button>`).join('')}</nav>
@@ -6633,6 +6654,7 @@ function toggleSide() {
 }
 
 function go(view, arg, fromEl) {
+  if (view === 'home' && (typeof SLIM === 'object' && SLIM.home)) view = 'library';
   if (view === 'settings') { loadLibs(); loadPads(); if (S.view !== 'settings') S.myRepNew = S.myRepAll = S.myRepQ = S.myRepV = null; }
   if (view === 'shots') loadAllShots();
   if (view === 'home') homeMaybe();
@@ -7857,7 +7879,7 @@ function gameMenu(id) {
       '-',
       { label: t('Troubleshoot'), icon: 'wrench', sub: [
         { act: 'troubleshoot', id, label: t('Check What\'s Wrong…'), icon: 'info' },
-        { act: 'report', id, label: t('Report to RecompLauncher…'), icon: 'page' },
+        ...((typeof SLIM === 'object' && SLIM.sections.has('report')) ? [] : [{ act: 'report', id, label: t('Report to RecompLauncher…'), icon: 'page' }]),
         ...devReportItem(x),
       ] },
       ...(hasOwnPlaytime(id) ? [{ act: 'play-reset', id, label: t('Reset Play Time…'), icon: 'history' }] : []),
@@ -8738,7 +8760,12 @@ function atOnceSel(act, choices, cur, label) {
 // Settings → Downloads: how many downloads, and how many unpacks, run at the same time.
 function atOnceRows(row, ui) {
   return row(t('Downloads at Once'), t('How many games and updates download at the same time; the rest wait their turn. Data Hoarder Mode\'s saves count too.'), atOnceSel('dl-max', DL_AT_ONCE, dlAtOnce(ui), t('Downloads at Once')))
-    + row(t('Unpacks at Once'), t('How many finished downloads are unpacked into their game folders at the same time. A lower number is kinder to a slow or busy drive.'), atOnceSel('unpack-max', UNPACK_AT_ONCE, unpackAtOnce(ui), t('Unpacks at Once')));
+    + row(t('Unpacks at Once'), t('How many finished downloads are unpacked into their game folders at the same time. A lower number is kinder to a slow or busy drive.'), atOnceSel('unpack-max', UNPACK_AT_ONCE, unpackAtOnce(ui), t('Unpacks at Once')))
+    + row(t('Unpacking'), t('Balanced unpacks as background work, so your PC and games stay smooth while updates go in. Gentle is slower still, for a hard drive. Full Speed uses the drive as hard as it can.'), unpackPaceSel(ui));
+}
+function unpackPaceSel(ui) {
+  const cur = unpackPace(ui);
+  return `<select class="sel" data-act="unpack-pace" aria-label="${esc(t('Unpacking'))}">${UNPACK_PACES.map(([k, n]) => `<option value="${k}"${cur === k ? ' selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`;;
 }
 // Settings → Data Hoarder → Look for New Releases: hours between sweeps by the clock.
 const HOARD_EVERY = [1, 3, 6, 12, 24, 168];
@@ -11054,6 +11081,11 @@ document.addEventListener('error', (e) => {
   if (!(img instanceof HTMLImageElement)) return;
   // A small copy that couldn't be had: the full picture instead, once.
   if (img.dataset.orig && img.getAttribute('src') !== img.dataset.orig) { img.setAttribute('src', img.dataset.orig); return; }
+  // Fork: while a download or an unpack keeps the PC and the connection busy, a picture that
+  // didn't come is asked for again a few times first (retryLater). Taken away at once it never came
+  // back, and tiles stayed empty until the page was drawn again. Otherwise a missing picture still
+  // gives way to its name straight away.
+  if (busyNow() && retryLater(img)) return;
   if (img.parentNode && img.parentNode.classList.contains('sl-logo')) return logoFail(img);
   if (img.dataset.fallback) { const h = document.createElement('h1'); h.textContent = img.alt; if (img.dataset.fallback !== '1') h.className = img.dataset.fallback; img.replaceWith(h); } else img.remove();
 }, true);
@@ -11064,7 +11096,7 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (document.querySelector('.scrim, .viewer') || document.body.classList.contains('tv-on')) return;
   const at = { x: e.clientX, y: e.clientY };
-  if (e.target.closest('#brand')) return menu(at, [{ act: 'about', label: t('About RecompLauncher'), icon: 'info' }, { act: 'refresh', label: t('Refresh'), icon: 'refresh' }]);
+  if (e.target.closest('#brand')) return menu(at, [...((typeof SLIM === 'object' && SLIM.sections.has('about')) ? [] : [{ act: 'about', label: t('About RecompLauncher'), icon: 'info' }]), { act: 'refresh', label: t('Refresh'), icon: 'refresh' }]);
   const shot = e.target.closest('.shot[data-path]');
   if (shot) {
     const p = esc(shot.dataset.path);
@@ -11079,9 +11111,10 @@ document.addEventListener('contextmenu', (e) => {
     // Like openGameMenu, with focus going back to what was right-clicked when it closes.
     return loadStartWith(id).then(() => menu(at, gameMenu(id), back));
   }
-  menu(at, [{ act: 'refresh', label: t('Refresh'), icon: 'refresh' }, { act: 'go-settings', label: t('Settings'), icon: 'gear' }, { act: 'about', label: t('About RecompLauncher'), icon: 'info' }]);
+  menu(at, [{ act: 'refresh', label: t('Refresh'), icon: 'refresh' }, { act: 'go-settings', label: t('Settings'), icon: 'gear' }, ...((typeof SLIM === 'object' && SLIM.sections.has('about')) ? [] : [{ act: 'about', label: t('About RecompLauncher'), icon: 'info' }])]);
 });
-$('#brand').addEventListener('click', () => aboutModal());
+// Without About (SLIM) the logo opens the Library.
+$('#brand').addEventListener('click', () => ((typeof SLIM === 'object' && SLIM.sections.has('about')) ? go('library') : aboutModal()));
 // The art at the top of a game's page is drawn far wider than some pictures are (a small header,
 // or the cover standing in when there's no art). Stretched that much it looks blurry, so it's
 // softened into a backdrop instead of shown sharp.
@@ -11093,15 +11126,17 @@ function heroSoft(im) {
 document.addEventListener('load', (e) => { if (e.target instanceof HTMLImageElement) { e.target.classList.add('ld'); LOADED.add(e.target.getAttribute('src')); heroSoft(e.target); } }, true);
 // A picture that couldn't be had (the site was busy, the connection dropped) is asked for again a
 // little later, a few times, instead of leaving an empty tile until the page is drawn again.
-const RETRY_AFTER = [5000, 30000, 75000, 150000];
-document.addEventListener('error', (e) => {
-  const im = e.target;
-  if (!(im instanceof HTMLImageElement) || !im.isConnected) return;
+// True when it will be: the error handler above then leaves it in place meanwhile, and lets it go
+// (its name or title instead) once the tries are used up.
+const RETRY_AFTER = [3000, 10000, 30000, 75000, 150000];
+function retryLater(im) {
+  if (!im.isConnected) return false;
   const src = im.getAttribute('src'), n = Number(im.dataset.tries || 0);
-  if (!src || src.startsWith('data:') || n >= RETRY_AFTER.length) return;
+  if (!src || src.startsWith('data:') || n >= RETRY_AFTER.length) return false;
   im.dataset.tries = String(n + 1);
   setTimeout(() => { if (im.isConnected && im.getAttribute('src') === src && !(im.naturalWidth > 0)) { im.loading = 'eager'; im.removeAttribute('src'); im.setAttribute('src', src); } }, RETRY_AFTER[n]);
-}, true);
+  return true;
+}
 // Pictures in a part of the page that was just redrawn: one that's in but was never shown gets shown.
 function reviveIn(root) {
   for (const im of (root || document).querySelectorAll('img')) {
@@ -11524,6 +11559,8 @@ T.event.listen('game', ({ payload: p }) => {
 const ENJOY = { at: Date.now(), asked: false };
 function enjoyDue() {
   const ui = S.settings.ui || {};
+  // SLIM: its answers lead to the Beta section and the About page's star, both gone.
+  if ((typeof SLIM === 'object' && SLIM.sections.has('beta'))) return false;
   if (ENJOY.asked || ui.enjoy_done || !S.settings.setup_done || S.running.size || document.body.classList.contains('tv-on') || document.querySelector('.scrim')) return false;
   const games = Object.values(S.library || {});
   const secs = games.reduce((n, g) => n + (Number(g.played_secs) || 0), 0);
@@ -11791,6 +11828,8 @@ function pageError(what, e) {
   tDom();
   if ((S.settings.ui || {}).start_page === 'library' && Object.keys(S.library).length) S.view = 'library';
   else if ((S.settings.ui || {}).start_page === 'discover') S.view = 'discover';
+  // No Home (SLIM): an empty Library opens on the Catalog instead.
+  if ((typeof SLIM === 'object' && SLIM.home) && S.view === 'library' && !Object.keys(S.library).length) S.view = 'discover';
   // The Library's sort, as the player left it.
   if (['played', 'time', 'az', 'game'].includes((S.settings.ui || {}).lib_sort)) S.lib.sort = S.settings.ui.lib_sort;
   startDraw();
