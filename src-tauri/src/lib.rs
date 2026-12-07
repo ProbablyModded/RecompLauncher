@@ -10598,7 +10598,9 @@ fn state_of(st: &App) -> Value {
     let playing: Vec<String> = PLAYING_GAME.lock().unwrap().as_ref().map(|m| m.iter().filter(|(k, v)| running.contains(k) && k != v).map(|(_, v)| v.clone()).collect()).unwrap_or_default();
     running.extend(playing);
     let jobs: Vec<String> = st.jobs.lock().unwrap().keys().cloned().collect();
-    json!({
+    // Fork: without each game's list of files (library::for_window), which the window never uses
+    // and which made this tens of megabytes, built with the Library locked, on every refresh.
+    library::for_window(|| json!({
         "os": assets::os_now(),
         "arch": assets::arch_now(),
         // Run as a Flatpak: files are picked with the system's picker (the sandbox sees few folders).
@@ -10635,7 +10637,7 @@ fn state_of(st: &App) -> Value {
         "libraryUnread": l.unread_notice(&st.dir),
         // Hidden in a crash report before it goes on GitHub.
         "home": usage::home_for_reports(),
-    })
+    }))
 }
 
 /// The web view can't play a sound here (see sysenv::sound_works).
@@ -13832,6 +13834,28 @@ mod tests {
         let lib = Library { unread: true, ..Default::default() };
         let state = super::state_of(&app_in(&d, lib));
         assert_eq!(state["libraryUnread"], serde_json::json!({ "kept": false, "file": d.join("library.json") }));
+    }
+
+    #[test]
+    fn the_window_gets_the_library_without_each_games_file_list() {
+        let d = std::env::temp_dir().join(format!("rl-state-slim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut lib = Library::default();
+        let files: Vec<PathBuf> = (0..3).map(|i| PathBuf::from(format!("data/{i}.bin"))).collect();
+        let g = crate::library::Installed { id: "game".into(), tag: "v1".into(), files: files.clone(), release_file: Some(json!({ "big": true })), ..Default::default() };
+        lib.installed.insert("game".into(), g);
+        let st = app_in(&d, lib);
+        let state = super::state_of(&st);
+        assert_eq!(state["library"]["game"]["tag"], "v1");
+        assert!(state["library"]["game"].get("files").is_none());
+        assert!(state["library"]["game"].get("release_file").is_none());
+        // library.json keeps all of it, and so does anything serialized after.
+        st.lib.lock().unwrap().save(&d).unwrap();
+        let back = Library::load(&d);
+        assert_eq!(back.installed["game"].files, files);
+        assert_eq!(back.installed["game"].release_file, Some(json!({ "big": true })));
+        assert_eq!(serde_json::to_value(&st.lib.lock().unwrap().installed["game"]).unwrap()["files"].as_array().map(Vec::len), Some(3));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
