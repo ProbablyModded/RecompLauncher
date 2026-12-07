@@ -24,6 +24,8 @@ test('the sidebar has no Home, Big Picture or sign-in button, and Big Picture is
   assert.doesNotMatch(html, /id="acc-btn"/);
   assert.doesNotMatch(html, /data-act="tv"/);
   assert.doesNotMatch(html, /<script src="tv\.js"><\/script>/);
+  // Achievements only work signed in: without an account the page was a Sign In button.
+  assert.doesNotMatch(html, /data-go="achievements"/);
   assert.match(html, /data-go="library"/);
   assert.match(html, /data-go="settings"/);
 });
