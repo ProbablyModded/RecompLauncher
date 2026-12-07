@@ -8721,7 +8721,9 @@ function hoardLine() {
   const bits = [];
   if (h.last_done) bits.push(tf('Last look {when}.', { when: ago(h.last_done) }));
   if (h.saved) bits.push(tn(h.saved, '1 file saved.', '{n} files saved.'));
-  if (h.failed && h.failed.length) bits.push(tn(h.failed.length, '1 file couldn\'t be saved and will be tried again.', '{n} files couldn\'t be saved and will be tried again.'));
+  // Fork: failed_count is how many; failed has only the last few.
+  const nFailed = h.failed_count || (h.failed || []).length;
+  if (nFailed) bits.push(tn(nFailed, '1 file couldn\'t be saved and will be tried again.', '{n} files couldn\'t be saved and will be tried again.'));
   if (h.stopped) bits.push(cleanMsg(h.stopped));
   return bits.join(' ') || t('Waiting for the first look.');
 }
