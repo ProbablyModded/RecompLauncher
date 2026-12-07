@@ -6752,6 +6752,18 @@ async function refreshState() {
   S.setupJobs = st.setupJobs || {};
 }
 const ENDED = {};
+// Fork: one get_state at a time. Asked again while one is on its way, it's asked once more when
+// that one comes back (however many asked meanwhile), so a burst of installs ending, or the
+// catch-up below letting go of several, never piles up reads of a big Library in the core.
+{
+  const read = refreshState;
+  let run = null, next = null;
+  refreshState = function () {
+    if (!run) { run = read().finally(() => { run = null; }); return run; }
+    if (!next) next = run.catch(() => {}).then(() => { next = null; return refreshState(); });
+    return next;
+  };
+}
 
 async function loadCatalog(force, asked) {
   try {
@@ -8163,10 +8175,12 @@ async function startInstall(id, dir, tag, anyway) {
   // Android: the launcher must be allowed to install apps before anything downloads. Android's page
   // for it is offered, and the install carries on by itself once the player comes back allowed.
   if (S.os === 'android' && window.droidInstallGate && !(await window.droidInstallGate(() => startInstall(id, dir, tag, true)))) return;
-  S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now() };
+  // Fork: marked as asked until the core answers, so the catch-up never lets go of an install the
+  // core hasn't picked up yet (it's busy): it waits as Getting Ready instead of vanishing.
+  S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now(), asking: true };
   render(true);
   dlArgs(id, { id, dir: dir || null, tag: tag || null });
-  try { await invoke('install', { id, dir: dir || null, tag: tag || null }); } catch (err) { delete S.jobs[id]; fail(err); render(true); }
+  try { await invoke('install', { id, dir: dir || null, tag: tag || null }); } catch (err) { delete S.jobs[id]; fail(err); render(true); } finally { if (S.jobs[id]) delete S.jobs[id].asking; }
 }
 // An update to the version the update check found (S.updates), by name: an install with no
 // version goes to the one the store let out, which isn't always it (#393). One that builds right
@@ -8193,9 +8207,9 @@ function dlArgs(id, args) { (S.dlArgs = S.dlArgs || {})[id] = args; }
 function resumeDl(id) {
   const args = (S.dlArgs || {})[id] || { id, dir: null, tag: null };
   delete S.paused[id];
-  S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now() };
+  S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now(), asking: true };
   render(true);
-  invoke('install', args).catch((e) => { delete S.jobs[id]; fail(e); render(true); });
+  invoke('install', args).catch((e) => { delete S.jobs[id]; fail(e); render(true); }).finally(() => { if (S.jobs[id]) delete S.jobs[id].asking; });
 }
 
 // Play, closing another game first if one is running (after asking).
@@ -8214,7 +8228,7 @@ function pickBuild(id, builds, current) {
   const was = (S.dlArgs || {})[id] || {};
   const tag = S.library[id] ? S.library[id].tag || null : was.tag || null;
   const dir = S.library[id] ? null : was.dir || null;
-  const go = (file) => { S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now() }; render(true); dlArgs(id, { id, dir, tag, file }); invoke('install', { id, dir, tag, file }).catch((e) => { delete S.jobs[id]; fail(e); render(true); }); };
+  const go = (file) => { S.jobs[id] = { id, phase: 'prepare', done: 0, total: 0, at: Date.now(), asking: true }; render(true); dlArgs(id, { id, dir, tag, file }); invoke('install', { id, dir, tag, file }).catch((e) => { delete S.jobs[id]; fail(e); render(true); }).finally(() => { if (S.jobs[id]) delete S.jobs[id].asking; }); };
   if (window.tvPickBuild && window.tvPickBuild(id, builds, current, go)) return;
   // Kinds of build to choose from (a portable zip, an installer): each shows its kind, and the usual
   // one is marked. Builds of one kind (one per region): just their names, none suggested.
@@ -11406,6 +11420,8 @@ async function catchUpInstalls() {
       if (!j || (j.at || 0) > now) continue;
       // Said in the trail each time: whether a page really misses messages (and where) is what #716
       // still has to find out.
+      // Fork: the core hasn't answered the install request yet (busy): not over, only waiting.
+      if (!p && j.asking) { j.at = Date.now(); continue; }
       if (!p) { invoke('ui_note', { text: `Install ${id}: the page let go of it (was "${j.phase}"; the core no longer has it)` }).catch(() => {}); delete S.jobs[id]; ENDED[id] = Date.now(); gone = true; continue; }
       if (p.phase !== j.phase) invoke('ui_note', { text: `Install ${id}: the page missed "${p.phase}" (it was on "${j.phase}")` }).catch(() => {});
       // Every step after the download is the same phase at 0 bytes: a missed step differs only by it.
