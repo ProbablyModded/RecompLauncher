@@ -64,8 +64,10 @@ pub struct Status {
     pub total: u64,
     /// Files saved this sweep.
     pub saved: u32,
-    /// Files that couldn't be saved this sweep, each as "game release file: why".
+    /// Files that couldn't be saved this sweep, each as "game release file: why". Fork: the window
+    /// gets only the last few (FAILED_SHOWN) and their number in `failed_count`.
     pub failed: Vec<String>,
+    pub failed_count: usize,
     /// Why the sweep stopped early, if it did (rate limit, no space, offline).
     pub stopped: String,
     /// When the last sweep finished (seconds since 1970), 0 if none has.
@@ -81,6 +83,7 @@ static STATUS: Mutex<Status> = Mutex::new(Status {
     total: 0,
     saved: 0,
     failed: Vec::new(),
+    failed_count: 0,
     stopped: String::new(),
     last_done: 0,
 });
@@ -115,14 +118,41 @@ fn stop_flag() -> Arc<AtomicBool> {
 }
 
 pub fn status() -> Status {
-    STATUS.lock().unwrap().clone()
+    for_window(&STATUS.lock().unwrap())
+}
+
+/// The failures the window is sent, newest last (it shows only how many there are).
+const FAILED_SHOWN: usize = 20;
+/// The least time between two "hoard" messages to the window while a file downloads.
+const TELL_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Fork: the window's copy, with only the last few failures. Every message carried every failure
+/// so far, and a sweep of a big Library (a thousand games, GitHub resting, files taken down) sent
+/// thousands of messages, each bigger than the last: the window couldn't open until it ended.
+fn for_window(s: &Status) -> Status {
+    let from = s.failed.len().saturating_sub(FAILED_SHOWN);
+    Status { failed: s.failed[from..].to_vec(), failed_count: s.failed.len(), game: s.game.clone(), release: s.release.clone(), file: s.file.clone(), stopped: s.stopped.clone(), ..*s }
+}
+
+/// Whether a change is worth a message now: a sweep starting or ending, a new file, or a quarter
+/// of a second since the last one (download progress and failures between are summed up in it).
+fn worth_telling(before: &Status, after: &Status, last: Option<std::time::Instant>) -> bool {
+    before.running != after.running || before.file != after.file || before.game != after.game || before.saved != after.saved || last.is_none_or(|t| t.elapsed() >= TELL_EVERY)
 }
 
 fn update(app: &AppHandle, f: impl FnOnce(&mut Status)) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     let snapshot = {
         let mut s = STATUS.lock().unwrap();
+        let before = (s.running, s.file.clone(), s.game.clone(), s.saved);
         f(&mut s);
-        s.clone()
+        let was = Status { running: before.0, file: before.1, game: before.2, saved: before.3, ..Status::default() };
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if !worth_telling(&was, &s, *last) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+        for_window(&s)
     };
     let _ = app.emit("hoard", snapshot);
 }
@@ -459,6 +489,31 @@ mod tests {
 
     fn asset(name: &str, size: u64) -> assets::Asset {
         serde_json::from_value(json!({ "name": name, "size": size, "browser_download_url": format!("https://github.com/a/b/releases/download/v1/{name}") })).unwrap()
+    }
+
+    #[test]
+    fn the_window_gets_the_last_few_failures_and_how_many() {
+        let s = Status { failed: (0..1000).map(|i| format!("game {i}: 404")).collect(), ..Status::default() };
+        let w = for_window(&s);
+        assert_eq!(w.failed_count, 1000);
+        assert_eq!(w.failed.len(), FAILED_SHOWN);
+        assert_eq!(w.failed.last().unwrap(), "game 999: 404");
+        assert_eq!(for_window(&Status::default()).failed_count, 0);
+    }
+
+    #[test]
+    fn messages_wait_a_moment_unless_something_new_happens() {
+        let now = Some(std::time::Instant::now());
+        let a = Status { running: true, game: "A".into(), file: "a.zip".into(), ..Status::default() };
+        // Progress, or another failure, a moment after the last message: summed up in the next.
+        let more = Status { done: 10, failed: vec!["x".into()], ..a.clone() };
+        assert!(!worth_telling(&a, &more, now));
+        assert!(worth_telling(&a, &more, None));
+        assert!(worth_telling(&a, &more, Some(std::time::Instant::now() - TELL_EVERY)));
+        // A new file, a file saved, the sweep ending: told at once.
+        assert!(worth_telling(&a, &Status { file: "b.zip".into(), ..a.clone() }, now));
+        assert!(worth_telling(&a, &Status { saved: 1, ..a.clone() }, now));
+        assert!(worth_telling(&a, &Status { running: false, ..a.clone() }, now));
     }
 
     #[test]
