@@ -15,9 +15,13 @@
 
   function place() {
     raf = 0;
-    const h = main.clientHeight, sh = main.scrollHeight, track = bar.clientHeight;
-    if (sh <= h + 1 || !track) { bar.classList.add('none'); return; }
+    const h = main.clientHeight, sh = main.scrollHeight;
+    if (sh <= h + 1) { bar.classList.add('none'); return; }
+    // Measured shown: hidden, the bar has no height, and a page that didn't scroll (a short Library)
+    // used to leave it hidden on every page after it. (Fork)
     bar.classList.remove('none');
+    const track = bar.clientHeight;
+    if (!track) return;
     const th = Math.max(36, Math.round(track * (h / sh)));
     const y = Math.round((track - th) * (main.scrollTop / (sh - h)));
     thumb.style.height = th + 'px';

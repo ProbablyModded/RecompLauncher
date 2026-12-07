@@ -364,16 +364,25 @@ async function addToLibrary(id) {
   toast(tf('{name} is in your Library. Install it whenever you like.', { name: a ? a.name : id }));
 }
 async function removeFromLibrary(id) {
-  const s2 = Object.assign({}, saved());
-  delete s2[id];
-  // A look at the player's games doesn't put it back.
-  const skip = [...new Set([...(((S.settings.ui || {}).found_skip) || []), id])];
-  await saveUi({ saved: s2, found_skip: skip }, true);
-  libSend(id, false);
-  // One added by its link goes away altogether.
-  const a = byId(id);
-  if (a && a.custom && !S.library[id]) { await invoke('remove_github', { id }).catch(() => {}); if (S.arts) delete S.arts[id]; await loadCatalog(false); }
+  await forgetGames([id]);
   render(true);
+}
+// Takes games out of the Library in one save: Remove from Library, and Remove for many on the
+// covers or the list (fork, listmode.js).
+async function forgetGames(ids) {
+  const s2 = Object.assign({}, saved());
+  for (const id of ids) delete s2[id];
+  // A look at the player's games doesn't put them back.
+  const skip = [...new Set([...(((S.settings.ui || {}).found_skip) || []), ...ids])];
+  await saveUi({ saved: s2, found_skip: skip }, true);
+  for (const id of ids) libSend(id, false);
+  // One added by its link goes away altogether.
+  let links = false;
+  for (const id of ids) {
+    const a = byId(id);
+    if (a && a.custom && !S.library[id]) { await invoke('remove_github', { id }).catch(() => {}); if (S.arts) delete S.arts[id]; links = true; }
+  }
+  if (links) await loadCatalog(false);
 }
 // The player's saved ("Not installed") choices go with the account when signed in, the same list as the
 // website's library: merged with this PC's on sign-in, each save and unsave sent as it happens, and
@@ -1419,7 +1428,9 @@ function tile(a, opts = {}) {
   const qsaved = qadd && isSaved(a.id);
   // With the setting on every tile keeps the line, empty when there's no version, so names in a row stay level.
   const ver = opts.ver != null ? `<span class="s tver"><span>${opts.ver ? esc(verText(opts.ver)) : '&nbsp;'}</span></span>` : '';
-  return `<div class="tile${opts.on ? ' on' : ''}" data-id="${esc(a.id)}">${cov ? `<span class="glow" style="background-image:url('${cssUrl(cov)}')"></span>` : ''}
+  // Fork: picked with Ctrl+click on the Library's or the Catalog's covers (listmode.js).
+  const sel = typeof lvTileSel === 'function' && lvTileSel(a.id) ? ' lv-sel' : '';
+  return `<div class="tile${opts.on ? ' on' : ''}${sel}" data-id="${esc(a.id)}">${cov ? `<span class="glow" style="background-image:url('${cssUrl(cov)}')"></span>` : ''}
     <button type="button" class="tile-b" data-act="${opts.act || 'open'}" data-id="${esc(a.id)}" aria-label="${esc(a.name)}">${poster(a, opts.mine, opts.inst, opts.wide, opts.w, opts.rank, opts.move)}${vt ? '<span class="trow">' : ''}<span class="t"${shortName(a.name) !== a.name ? ` data-short="${esc(shortName(a.name))}" data-full="${esc(a.name)}"` : ''} title="${esc(a.name)}">${esc(a.name)}</span>${vt ? `${TICK(15)}</span>` : ''}${ver}<span class="s">${globalThis.importBadge ? globalThis.importBadge(a) : ''}${sub}${opts.wide ? '' : osMarks(a)}</span></button>
     ${quick ? `<span class="qpw"><button type="button" class="qp" data-act="${S.running.has(a.id) ? 'resume' : 'play'}" data-id="${esc(a.id)}" aria-label="${esc(tf('Play {name}', { name: a.name }))}" title="${esc(t('Play'))}">${PLAY}</button></span>` : ''}${qadd ? `<span class="qpw"><button type="button" class="qp${qsaved ? '' : ' add'}" data-act="${qsaved ? 'install' : 'addlib'}" data-id="${esc(a.id)}" aria-label="${esc(qsaved ? tf('Install {name}', { name: a.name }) : tf('Add {name} to your Library', { name: a.name }))}" title="${esc(qsaved ? t('Install') : t('Add to Library'))}">${qsaved ? DOWN : PLUS}</button></span>` : ''}</div>`;
 }
@@ -2661,7 +2672,7 @@ function discoverGrid() {
   if (S.dkey !== key) { S.dkey = key; S.dshow = DISCOVER_PAGE; }
   const shown = Math.min(S.dshow || DISCOVER_PAGE, list.length);
   const endedBox = f.hideEnded ? endedBoxHtml(discoverList(true)) : '';
-  return list.length ? `<div class="count-line">${esc(byGame() ? tn(S.findCount || list.length, '1 game', '{n} games') : tn(S.findCount || list.length, '1 recomp', '{n} recomps'))}</div>${protonNote}${(typeof lvOn === 'function' && lvOn('discover')) ? lvView('discover', list) : `<div class="grid${byGame() ? ' by-game' : ''}" data-n="${list.length}" style="margin-top:20px">${list.slice(0, shown).map(discTile).join('')}</div>${shown < list.length ? '<div class="more" aria-hidden="true"></div>' : ''}`}${endedBox}`
+  return list.length ? `<div class="count-line">${esc(byGame() ? tn(S.findCount || list.length, '1 game', '{n} games') : tn(S.findCount || list.length, '1 recomp', '{n} recomps'))}</div>${protonNote}${(typeof lvOn === 'function' && lvOn('discover')) ? lvView('discover', list) : `<div class="grid${byGame() ? ' by-game' : ''}" data-n="${list.length}" style="margin-top:20px">${list.slice(0, shown).map(discTile).join('')}</div>${typeof lvCovers === 'function' ? lvCovers('discover', list) : ''}${shown < list.length ? '<div class="more" aria-hidden="true"></div>' : ''}`}${endedBox}`
     : `<div class="empty"><h2>${esc(t('Nothing here'))}</h2><p>${esc(f.great ? t('Nothing here has enough player reviews yet. Turn off “Plays great” to see the rest.') : f.deckgreat && onHandheld() ? t('No recomps match. Turn off “Great on Deck” to see the rest.') : f.easy ? t('No Easy Setup recomps match. Turn off “Easy Setup” to see the rest.') : f.mp ? t('No multiplayer recomps match. Turn off “Multiplayer” to see the rest.') : t('Try another search, console or genre.'))}</p>${protonNote}<p class="muted">${esc(t('Not in the Catalog? Add it to your Library by its project\'s link.'))}</p><div class="acts"><button type="button" class="btn" data-act="gh-add">${BRANCH_S}${esc(t('Add a Recomp'))}</button></div></div>${endedBox}`;
 }
 // The optional line under a tile's name: the latest release in Discover, the installed one in the Library.
@@ -2804,7 +2815,8 @@ function libraryGrid() {
   // copies are 160, 400 and 640 wide: the one that covers the tile's real size on this screen.
   const px = libTile() * (devicePixelRatio || 1);
   const w = px > 420 ? 640 : px > 190 ? 400 : 0;
-  return list.length ? `<div class="grid compact">${list.map((x) => x.saved ? tile(x.a, { wide, w, ver: showVer() ? storeVersion(x.a) : null, sub: esc(t('Not installed')) }) : tile(x.a, { wide, w, mine: true, quick: true, inst: x.n, ver: showVer() ? x.g.tag || '' : null, sub: replacedBy(x.g.id) && !S.running.has(x.g.id) ? `<span class="tl-setup">${esc(tf('Replaced by {name}', { name: replacedBy(x.g.id).name }))}</span>` : x.a.parent && !S.running.has(x.g.id) ? gameTileLine(x.a) : esc(S.running.has(x.g.id) ? t('Playing now') : x.g.last_played ? tf('Played {when}', { when: ago(x.g.last_played) }) : t('Not played yet')) })).join('')}</div>` : `<div class="empty"><p>${esc(t('Nothing matches.'))}</p></div>`;
+  const bar = typeof lvCovers === 'function' ? lvCovers('library', list) : '';
+  return list.length ? `<div class="grid compact">${list.map((x) => x.saved ? tile(x.a, { wide, w, ver: showVer() ? storeVersion(x.a) : null, sub: esc(t('Not installed')) }) : tile(x.a, { wide, w, mine: true, quick: true, inst: x.n, ver: showVer() ? x.g.tag || '' : null, sub: replacedBy(x.g.id) && !S.running.has(x.g.id) ? `<span class="tl-setup">${esc(tf('Replaced by {name}', { name: replacedBy(x.g.id).name }))}</span>` : x.a.parent && !S.running.has(x.g.id) ? gameTileLine(x.a) : esc(S.running.has(x.g.id) ? t('Playing now') : x.g.last_played ? tf('Played {when}', { when: ago(x.g.last_played) }) : t('Not played yet')) })).join('')}</div>${bar}` : `<div class="empty"><p>${esc(t('Nothing matches.'))}</p></div>`;
 }
 
 
@@ -10859,6 +10871,8 @@ document.addEventListener('click', (e) => {
   if (link) { e.preventDefault(); invoke('open_url', { url: link.dataset.url }).catch(fail); return; }
   const g = e.target.closest('[data-go]');
   if (g) { e.preventDefault(); if (['home', 'discover', 'soon', 'library', 'achievements', 'downloads', 'shots', 'saves', 'settings'].includes(g.dataset.go) || g.dataset.go.startsWith('plug:')) { if (g.closest('.side')) { if (g.dataset.go === 'discover') S.find.genre = ''; if (g.dataset.go === 'shots') S.shotsGame = ''; } go(g.dataset.go); } return; }
+  // Fork: Ctrl+click or Shift+click on a Library or Catalog cover picks it (listmode.js).
+  if (window.lvTileClick && window.lvTileClick(e)) return;
   const a = e.target.closest('[data-act]');
   if (a && a.tagName !== 'SELECT') { if (a.closest('.menu')) closeMenu(); act(a, e); }
 });

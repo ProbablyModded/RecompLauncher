@@ -231,3 +231,77 @@ test('the page loads the list view', () => {
   assert.match(html, /<script src="listmode.js"><\/script>/);
   assert.match(html, /<link rel="stylesheet" href="listmode.css">/);
 });
+
+// ---- picking on the covers (Ctrl+click), Add and Install, Remove ----
+
+test('Ctrl+click on a Library cover picks it instead of opening it; a plain click opens it', () => {
+  const games = ['a', 'b', 'c'].map((id) => ({ id, name: id }));
+  const c = context(games);
+  c.S.view = 'library';
+  c.S.settings.ui.list_views = {};
+  c.lvCovers('library', games.map((a) => ({ a, g: { id: a.id } })));
+  const tileEl = (id) => ({ dataset: { id }, closest: (sel) => (sel.includes('#llist') ? {} : null) });
+  const ev = (id, mods = {}) => Object.assign({ target: { closest: () => tileEl(id) }, preventDefault() { this.stopped = true; } }, mods);
+  const plain = ev('a');
+  assert.equal(c.lvTileClick(plain), false);
+  assert.equal(c.LV.pick.library.size, 0);
+  const ctrl = ev('a', { ctrlKey: true });
+  assert.equal(c.lvTileClick(ctrl), true);
+  assert.ok(ctrl.stopped);
+  assert.equal(c.lvTileClick(ev('c', { shiftKey: true })), true);
+  assert.deepEqual([...c.LV.pick.library].sort(), ['a', 'b', 'c']);
+  assert.ok(c.lvTileSel('b'));
+});
+
+test('the covers\' bar is hidden until a cover is picked', () => {
+  const games = [{ id: 'a', name: 'a' }];
+  const c = context(games);
+  c.S.settings.ui.list_views = {};
+  assert.match(c.lvCovers('discover', games), /class="lv-bar lv-fbar"[^>]* hidden>/);
+  c.LV.pick.discover.add('a');
+  assert.doesNotMatch(c.lvCovers('discover', games), / hidden>/);
+});
+
+test('Add and Install puts the games not in the Library there first, in one save, then installs each', async () => {
+  const games = [{ id: 'a', name: 'a' }, { id: 'b', name: 'b' }];
+  const c = context(games, { saved: { b: 1 } });
+  c.lvView('discover', games);
+  c.lvAll('discover', true);
+  assert.match(c.lvBar('discover'), /Add and Install \(2\)/);
+  await c.lvAct('ls-install', { dataset: { v: 'discover' }, closest: () => null }, {});
+  assert.equal(JSON.stringify(c.calls.filter((x) => x[0] === 'save' || x[0] === 'install').map((x) => x.slice(0, 2))), JSON.stringify([['save', ['a']], ['install', 'a'], ['install', 'b']]));
+});
+
+test('Remove takes games only added (not installed) out of the Library once the player says yes', async () => {
+  const games = [{ id: 'a', name: 'a' }, { id: 'b', name: 'b', st: 'installed' }];
+  let answer = null;
+  const forgot = [];
+  const c = context(games, { saved: { a: 1 }, modal: (html, onClick) => { answer = onClick; return {}; }, forgetGames: async (ids) => forgot.push(...ids) });
+  c.S.library = { b: { id: 'b', name: 'B' } };
+  c.lvView('discover', games);
+  c.lvAll('discover', true);
+  assert.match(c.lvBar('discover'), /Remove \(2\)/);
+  await c.lvAct('ls-uninstall', { dataset: { v: 'discover' }, closest: () => null }, {});
+  assert.deepEqual(forgot, []);
+  await answer({ dataset: { x: 'yes' } }, () => {});
+  assert.deepEqual(forgot, ['a']);
+  assert.deepEqual(c.calls.filter((x) => x[0] === 'uninstall').map((x) => x[1]), ['b']);
+  assert.deepEqual(c.calls.filter((x) => x[0] === 'toast'), [['toast', '2 games are removed.']]);
+});
+
+test('the covers draw picked games and send Ctrl+clicks to the list code', () => {
+  assert.match(fn('tile'), /lvTileSel\(a\.id\) \? ' lv-sel'/);
+  assert.match(app, /if \(window\.lvTileClick && window\.lvTileClick\(e\)\) return;/);
+  assert.match(fn('libraryGrid'), /lvCovers\('library', list\)/);
+  assert.match(fn('discoverGrid'), /lvCovers\('discover', list\)/);
+  assert.match(fn('removeFromLibrary'), /await forgetGames\(\[id\]\);/);
+});
+
+test('every place that scrolls shows a scrollbar', () => {
+  const html = read('index.html'), css = read('scrollbars.css');
+  assert.ok(html.indexOf('href="scrollbars.css"') > html.lastIndexOf('rel="stylesheet" href="listmode.css"'));
+  assert.match(css, /\*:not\(#main\)\{scrollbar-width:auto !important\}/);
+  assert.match(css, /:not\(#main\)::-webkit-scrollbar\{display:block !important/);
+  // The page's own bar is measured shown, so a page that didn't scroll doesn't hide it for good.
+  assert.doesNotMatch(read('scrollbar.js'), /\|\| !track\) \{ bar\.classList\.add\('none'\)/);
+});

@@ -1,7 +1,11 @@
 'use strict';
 // Fork: the Library and the Catalog as a list. One row per game, in columns (the recomp, the game
 // it's of, its console, version, size, status…), sortable by any of them, with a tick on each row
-// and actions for every game ticked: Install, Update, Add to Library and Uninstall.
+// and actions for every game ticked: Add to Library, Add and Install, Update and Remove.
+//
+// The covers pick games too: Ctrl+click (Cmd+click on a Mac) picks a cover or lets it go,
+// Shift+click picks every cover from the last one, Ctrl+A picks them all and Escape lets them all
+// go. While any are picked, a bar with the same actions stays at the bottom of the page.
 //
 // The actions go through the launcher's own paths (startInstall, updateGame, saveToLibrary,
 // uninstallNow in app.js), so what one does for many is what it does for one: Data Hoarder Mode
@@ -109,8 +113,11 @@ function lvNextSort(cur, k) {
 
 // What the ticked games can do. Each list holds ids the matching action takes: a recomp with
 // several games installs and uninstalls once (parentId).
+// Install puts any of them that aren't in the Library yet there first (addInstall): Add and Install.
+// Remove uninstalls the installed ones and takes the ones only added (not installed) out of the
+// Library (forget).
 function lvCan(rows) {
-  const install = new Set(), update = new Set(), add = new Set(), remove = new Set();
+  const install = new Set(), update = new Set(), add = new Set(), remove = new Set(), forget = new Set(), addInstall = new Set();
   for (const r of rows) {
     const id = r.a.id, st = status(r.a);
     if (st === 'get') install.add(parentId(id));
@@ -119,8 +126,10 @@ function lvCan(rows) {
     // Coming Soon games are saved the same way (Save on their page).
     const addable = (st === 'get' || st === 'soon') && !isSaved(id) && !S.library[id] && !r.a.custom;
     if (addable) add.add(id);
+    if (addable && st === 'get') addInstall.add(id);
+    if ((st === 'get' || st === 'soon') && isSaved(id) && !S.library[id]) forget.add(id);
   }
-  return { install: [...install], update: [...update], add: [...add], uninstall: [...remove] };
+  return { install: [...install], update: [...update], add: [...add], uninstall: [...remove], forget: [...forget], addInstall: [...addInstall] };
 }
 const lvPicked = (view) => LV.rows[view].filter((r) => LV.pick[view].has(lvId(r)));
 
@@ -153,16 +162,21 @@ function lvHead(view) {
     return `<th class="lv-${k}"${aria}><button type="button" data-act="ls-sort" data-k="${k}" data-v="${view}">${esc(LV_COLS[k].head())}${arrow}</button></th>`;
   }).join('');
 }
-function lvBar(view) {
+function lvBar(view, covers) {
   const rows = LV.rows[view], picked = lvPicked(view), n = picked.length;
   const can = lvCan(picked);
-  const act = (k, label, cls = '') => (can[k].length ? `<button type="button" class="btn sm${cls}" data-act="ls-${k}" data-v="${view}">${esc(label)}</button>` : '');
+  const btn = (k, label, cls = '') => `<button type="button" class="btn sm${cls}" data-act="ls-${k}" data-v="${view}">${esc(label)}</button>`;
+  const act = (k, label, cls = '') => (can[k].length ? btn(k, label, cls) : '');
   const num = (k) => ({ n: fmtNum(can[k].length) });
   const say = n ? tn(n, '1 selected', '{n} selected') : t('Tick games to act on several at once');
-  return `<span class="lv-n">${esc(say)}</span>`
+  const help = covers ? ` title="${esc(t('Ctrl+click a cover to pick it, Shift+click to pick a run of them, Esc to let them all go'))}"` : '';
+  const install = can.addInstall.length ? tf('Add and Install ({n})', num('install')) : tf('Install ({n})', num('install'));
+  const removeN = can.uninstall.length + can.forget.length;
+  const remove = removeN ? btn('uninstall', tf('Remove ({n})', { n: fmtNum(removeN) }), ' danger') : '';
+  return `<span class="lv-n"${help}>${esc(say)}</span>`
     + `<button type="button" class="btn sm" data-act="ls-all" data-v="${view}"${rows.length && n < rows.length ? '' : ' disabled'}>${esc(tf('Select All ({n})', { n: fmtNum(rows.length) }))}</button>`
     + `<button type="button" class="btn sm" data-act="ls-none" data-v="${view}"${n ? '' : ' disabled'}>${esc(t('Select None'))}</button>`
-    + `<span class="lv-acts">${act('install', tf('Install ({n})', num('install')), ' main')}${act('update', tf('Update ({n})', num('update')), ' main')}${act('add', tf('Add to Library ({n})', num('add')))}${act('uninstall', tf('Uninstall ({n})', num('uninstall')), ' danger')}</span>`;
+    + `<span class="lv-acts">${act('add', tf('Add to Library ({n})', num('add')))}${act('install', install, ' main')}${act('update', tf('Update ({n})', num('update')), ' main')}${remove}</span>`;
 }
 // The tick in the heading: on when every row is ticked, half when some are.
 function lvAllBox(view) {
@@ -197,7 +211,7 @@ function lvMore() {
 // Ticks changed: only the ticks, the rows' highlight and the bar are drawn again, in place.
 function lvPaint(view) {
   const box = $(`.lv[data-lv="${view}"]`);
-  if (!box) return;
+  if (!box) return lvPaintCovers(view);
   const bar = $('.lv-bar', box);
   // The focused button keeps its focus when it's still there after the bar is drawn again.
   const focused = document.activeElement && bar.contains(document.activeElement) ? document.activeElement.dataset.act : '';
@@ -215,6 +229,81 @@ function lvPaint(view) {
     const cb = $('input[type="checkbox"]', tr);
     if (cb) cb.checked = on;
   }
+}
+
+// ---------- picking covers ----------
+// The page whose covers can be picked: the Library or the Catalog, shown as covers.
+function lvCovView() {
+  const v = S.view === 'library' ? 'library' : S.view === 'discover' ? 'discover' : '';
+  return v && !lvOn(v) ? v : '';
+}
+const lvBox = (view) => $(view === 'library' ? '#llist' : '#dlist');
+// Whether a cover is drawn picked (tile() in app.js asks).
+function lvTileSel(id) {
+  const v = lvCovView();
+  return !!v && LV.pick[v].has(id);
+}
+// Under the covers: the games they show, for Shift+click and Select All, and the bar for the ones
+// picked. The bar is always there, hidden until a cover is picked, so picking draws nothing else.
+function lvCovers(view, list) {
+  LV.rows[view] = list.map((x) => lvRow(view, x));
+  const n = lvPicked(view).length;
+  return `<div class="lv-bar lv-fbar" data-lv-covers="${view}" data-key="lv-fbar-${view}"${n ? '' : ' hidden'}>${lvBar(view, true)}</div>`;
+}
+function lvPaintCovers(view) {
+  const box = lvBox(view);
+  if (!box) return;
+  const bar = $(`.lv-fbar[data-lv-covers="${view}"]`, box);
+  if (bar) {
+    const focused = document.activeElement && bar.contains(document.activeElement) ? document.activeElement.dataset.act : '';
+    bar.innerHTML = lvBar(view, true);
+    bar.hidden = !lvPicked(view).length;
+    if (focused && !bar.hidden) { const b = $(`[data-act="${focused}"]:not([disabled])`, bar); if (b) b.focus({ preventScroll: true }); }
+  }
+  for (const el of $$('.grid > .tile[data-id]', box)) {
+    const on = LV.pick[view].has(el.dataset.id);
+    el.classList.toggle('lv-sel', on);
+    const b = $('.tile-b', el);
+    if (b) { if (on) b.setAttribute('aria-pressed', 'true'); else b.removeAttribute('aria-pressed'); }
+  }
+}
+// Ctrl+click (Cmd+click) or Shift+click on a cover picks it instead of opening it. True when it did.
+function lvTileClick(e) {
+  if (!(e.ctrlKey || e.metaKey || e.shiftKey)) return false;
+  const view = lvCovView();
+  const tile = view && e.target.closest && e.target.closest('.tile[data-id]');
+  if (!tile || !tile.closest(`${view === 'library' ? '#llist' : '#dlist'} .grid`)) return false;
+  e.preventDefault();
+  lvPick(view, tile.dataset.id, e.shiftKey);
+  lvPaint(view);
+  return true;
+}
+window.lvTileClick = lvTileClick;
+if (typeof document.addEventListener === 'function') {
+  // Shift+click would also select the names' text.
+  document.addEventListener('mousedown', (e) => {
+    if ((e.shiftKey || e.ctrlKey || e.metaKey) && lvCovView() && e.target.closest && e.target.closest('#llist .tile, #dlist .tile')) e.preventDefault();
+  });
+  // Escape lets every picked game go; Ctrl+A picks every game shown. Covers and list alike, and
+  // never while typing or with a window open.
+  document.addEventListener('keydown', (e) => {
+    const view = S.view === 'library' ? 'library' : S.view === 'discover' ? 'discover' : '';
+    if (!view || document.querySelector('.scrim, .oob, .menu')) return;
+    const el = e.target || {};
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '') || el.isContentEditable) return;
+    if (e.key === 'Escape' && LV.pick[view].size) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      LV.pick[view].clear();
+      return lvPaint(view);
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'a' || e.key === 'A') && LV.rows[view].length) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      lvAll(view, true);
+      lvPaint(view);
+    }
+  }, true);
 }
 
 // ---------- ticking ----------
@@ -237,12 +326,14 @@ function lvAll(view, on) {
 // ---------- the actions ----------
 // Install for many: asked where once, when a single install would ask, then each goes the usual
 // way (its own questions, such as a PC that may not run it, still come up one at a time).
-async function lvInstall(ids) {
+// Games not in the Library yet are put there first, in one save (Add and Install).
+async function lvInstall(ids, add = []) {
   let dir;
   if (asksWhere()) {
     dir = await lvWhere(ids.length);
     if (dir === null) return;
   }
+  if (add.length) await saveToLibrary(add);
   for (const id of ids) await startInstall(id, dir);
 }
 function lvWhere(n) {
@@ -274,26 +365,39 @@ async function lvAdd(ids) {
   render(true);
   toast(tn(ids.length, '1 game is in your Library. Install it whenever you like.', '{n} games are in your Library. Install them whenever you like.'));
 }
-// Uninstall for many: one question for all of them, saying what each one's Uninstall would.
-function lvUninstall(ids) {
+// Remove for many: one question for all of them. The installed ones are uninstalled, saying what
+// each one's Uninstall would; the ones only added (forget) leave the Library. Installed games that
+// would stay in the Library under Not Installed can leave it too (#lv-out, on by default).
+function lvUninstall(ids, forget = [], view = '') {
   const games = ids.map((id) => S.library[id]).filter(Boolean);
-  if (!games.length) return;
+  const gone = forget.filter((id) => !S.library[id]);
+  if (!games.length && !gone.length) return;
+  const n = games.length + gone.length;
   const own = games.some(ownFolder);
-  const stay = games.filter((g) => staysInLibrary(g.id)).length;
-  const names = games.map((g) => `<li>${esc(g.name)}</li>`).join('');
-  const html = `<h2>${esc(tn(games.length, 'Uninstall 1 game?', 'Uninstall {n} games?'))}</h2>
+  const stay = games.filter((g) => staysInLibrary(g.id)).map((g) => g.id);
+  const nameOf = (id) => (byId(id) || {}).name || id;
+  const names = [...games.map((g) => g.name), ...gone.map(nameOf)].map((x) => `<li>${esc(x)}</li>`).join('');
+  const title = gone.length ? tn(n, 'Remove 1 game?', 'Remove {n} games?') : tn(n, 'Uninstall 1 game?', 'Uninstall {n} games?');
+  const html = `<h2>${esc(title)}</h2>
     <ul class="lv-names">${names}</ul>
-    ${stay ? `<p>${esc(tn(stay, '1 of them stays in your Library under Not Installed, so you can install it again any time.', '{n} of them stay in your Library under Not Installed, so you can install them again any time.'))}</p>` : ''}
+    ${gone.length && games.length ? `<p>${esc(tn(games.length, '1 of them is installed: it\'s uninstalled.', '{n} of them are installed: they\'re uninstalled.'))} ${esc(tn(gone.length, '1 isn\'t installed: it leaves your Library.', '{n} aren\'t installed: they leave your Library.'))}</p>` : ''}
+    ${gone.length && !games.length ? `<p>${esc(tn(gone.length, 'It leaves your Library. Its downloads stay where they are.', 'They leave your Library. Their downloads stay where they are.'))}</p>` : ''}
+    ${stay.length ? `<label><input type="checkbox" id="lv-out" checked> ${esc(tn(stay.length, 'Take 1 of them out of the Library too (otherwise it stays under Not Installed)', 'Take {n} of them out of the Library too (otherwise they stay under Not Installed)'))}</label>` : ''}
     ${own ? `<label><input type="checkbox" id="lv-del" checked> ${esc(t('Also delete their folders, saves and settings inside them too'))}</label><label><input type="checkbox" id="lv-keep" checked> ${esc(t('Keep a copy of their saves first, to put back if you install them again'))}</label>` : ''}
-    <div class="acts"><button type="button" class="btn" data-x="no">${esc(t('Keep them'))}</button><button type="button" class="btn danger" data-x="yes">${esc(tn(games.length, 'Uninstall 1 Game', 'Uninstall {n} Games'))}</button></div>`;
+    <div class="acts"><button type="button" class="btn" data-x="no">${esc(t('Keep them'))}</button><button type="button" class="btn danger" data-x="yes">${esc(gone.length ? tn(n, 'Remove 1 Game', 'Remove {n} Games') : tn(n, 'Uninstall 1 Game', 'Uninstall {n} Games'))}</button></div>`;
   const m = modal(html, async (x, close) => {
     if (x.dataset.x !== 'yes') return;
     const del = !!($('#lv-del', m) || {}).checked, keep = !!($('#lv-keep', m) || {}).checked;
+    const out = !!($('#lv-out', m) || {}).checked;
     close();
+    if (view) { LV.pick[view].clear(); lvPaint(view); }
     // Each one deletes its folder only where its own window would offer to (ownFolder).
     for (const g of games) await uninstallNow(g.id, del && ownFolder(g), keep, true);
-    toast(tn(games.length, '1 game is uninstalled.', '{n} games are uninstalled.'));
-  }, t('Uninstall'));
+    const leave = [...gone, ...(out ? stay : [])];
+    if (leave.length) { await forgetGames(leave); render(true); }
+    if (gone.length) toast(tn(n, '1 game is removed.', '{n} games are removed.'));
+    else toast(tn(games.length, '1 game is uninstalled.', '{n} games are uninstalled.'));
+  }, gone.length ? t('Remove') : t('Uninstall'));
   // The safe answer has the focus, as in the one-game window.
   const no = $('[data-x="no"]', m);
   if (no) no.focus();
@@ -328,11 +432,11 @@ async function lvRun(a, el, e) {
     return lvPaint(view);
   }
   const can = lvCan(lvPicked(view));
-  if (a === 'ls-uninstall') return lvUninstall(can.uninstall);
+  if (a === 'ls-uninstall') return lvUninstall(can.uninstall, can.forget, view);
   // The ticks go once an action is under way: the rows show each game's new state.
   LV.pick[view].clear();
   lvPaint(view);
-  if (a === 'ls-install') return lvInstall(can.install);
+  if (a === 'ls-install') return lvInstall(can.install, can.addInstall);
   if (a === 'ls-update') return lvUpdate(can.update);
   if (a === 'ls-add') return lvAdd(can.add);
 }

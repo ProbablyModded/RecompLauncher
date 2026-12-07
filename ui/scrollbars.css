@@ -1,0 +1,17 @@
+/* Fork: everywhere that scrolls shows a scrollbar, so it's plain there's more to see. Upstream hides
+   them on the sidebar, the Settings menu, the folder path and in Big Picture and the phone layout,
+   and the ones it keeps are faint (and nearly invisible in the light theme). The page itself keeps
+   its own bar (scrollbar.js, .vbar), which floats over the page instead of taking room from it.
+   Loaded last, so it wins over each file's own "no scrollbar". */
+:root{--sb-thumb:rgba(244,248,252,.3);--sb-thumb-hi:rgba(244,248,252,.5);--sb-track:rgba(244,248,252,.04)}
+body.light{--sb-thumb:rgba(14,22,38,.3);--sb-thumb-hi:rgba(14,22,38,.5);--sb-track:rgba(14,22,38,.05)}
+*:not(#main){scrollbar-width:auto !important}
+:not(#main)::-webkit-scrollbar{display:block !important;width:10px !important;height:10px !important}
+::-webkit-scrollbar-thumb{background-color:var(--sb-thumb) !important;border:2px solid transparent !important;background-clip:padding-box !important;border-radius:8px !important;min-height:28px}
+::-webkit-scrollbar-thumb:hover,::-webkit-scrollbar-thumb:active{background-color:var(--sb-thumb-hi) !important}
+::-webkit-scrollbar-track{background:var(--sb-track) !important;border-radius:8px}
+::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none !important;width:0 !important;height:0 !important}
+/* The page's own bar: brighter, so it reads as a scrollbar and not a smudge. */
+.vbar i{background:var(--sb-thumb)}
+.vbar:hover i,.vbar.drag i{background:var(--sb-thumb-hi)}

@@ -37,3 +37,12 @@
 .lv-st.st-busy,.lv-st.st-paused,.lv-st.st-uninstalling,.lv-st.st-settingup{color:var(--warn)}
 .lv-st.st-get,.lv-st.st-nobuild{color:var(--dim)}
 .lv-names{max-height:220px;overflow:auto;margin:0 0 12px;padding-left:20px;color:var(--muted)}
+/* The covers pick games too (Ctrl+click, Shift+click): a ring and a tick on each one picked, and the
+   same bar as the list's, held at the bottom of the page while any are picked. */
+.tile.lv-sel .poster{box-shadow:0 0 0 3px var(--cyan),0 18px 40px -14px color-mix(in srgb,var(--cyan) 45%,transparent)}
+.tile.lv-sel .poster::before{content:'';position:absolute;z-index:6;top:8px;right:8px;width:26px;height:26px;border-radius:50%;background:var(--cyan) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23071018' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/16px no-repeat;box-shadow:0 4px 12px rgba(0,0,0,.45);pointer-events:none}
+.tile.lv-sel .glow{opacity:.55;transform:scale(1)}
+.lv-fbar{top:auto;bottom:14px;margin:18px 0 0;z-index:20;box-shadow:0 18px 40px -12px rgba(0,0,0,.75)}
+.lv-fbar[hidden]{display:none}
+.mainwrap.stick-on .lv-fbar{top:auto;border-radius:var(--r-l)}
+#llist .lv-fbar{bottom:74px}
